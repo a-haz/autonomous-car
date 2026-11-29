@@ -87,6 +87,9 @@ that stamp as its initial guess. The result is used only when
 - the match converged (otherwise n_ndt_not_converged counts it),
 - the match took at most ndt_budget_ms (NDT_BUDGET_MS = 30 ms, the design
   budget; otherwise n_ndt_slow counts it and the update is skipped), and
+  the result is dropped, never applied at a later estimate. The match is
+  timed with the injected clock (seconds, wall clock time.perf_counter by
+  default) so tests can force a slow match deterministically, and
 - the 3-DOF NIS on (x, y, yaw) with the yaw innovation wrapped is at most
   CHI2_GATE_3DOF = 14.16, the 99.7 % point of chi-square with 3 degrees of
   freedom (otherwise n_ndt_rejected counts it).
@@ -172,12 +175,16 @@ class EkfLoc:
 
     def __init__(self, gt: GtPose, seed: int | None = None, ndt=None,
                  scan: Callable[[], NDArray[np.float64]] | None = None,
-                 ndt_budget_ms: float = NDT_BUDGET_MS, ndt_r: str = "fixed") -> None:
+                 ndt_budget_ms: float = NDT_BUDGET_MS, ndt_r: str = "fixed",
+                 clock: Callable[[], float] = time.perf_counter) -> None:
         if (ndt is None) != (scan is None):
             raise ValueError("ndt and scan go together")
         if ndt_r not in ("fixed", "hessian", "hessian_deg"):
             raise ValueError("ndt_r must be 'fixed', 'hessian' or 'hessian_deg'")
         self.ndt_r = ndt_r
+        self.clock = clock  # seconds; only differences are used, to time each match
+        self.last_ndt_ms: float | None = None
+        self.stamp_ns: int | None = None
         self.gt = gt
         self.ndt, self.scan, self.ndt_budget_ms = ndt, scan, ndt_budget_ms
         self._last_ndt_ns: int | None = None
@@ -259,9 +266,10 @@ class EkfLoc:
     def _ndt_update(self) -> bool:
         """Match the current scan from the EKF prior; gated pose update. True if accepted."""
         pts = self.scan()
-        t0 = time.perf_counter()
+        t0 = self.clock()
         res = self.ndt.align(pts, (float(self.s[SX]), float(self.s[SY]), float(self.s[STH])))
-        ms = (time.perf_counter() - t0) * 1e3
+        ms = (self.clock() - t0) * 1e3
+        self.last_ndt_ms = ms
         self.last_ndt = res
         if ms > self.ndt_budget_ms:
             self.n_ndt_slow += 1
@@ -326,6 +334,7 @@ class EkfLoc:
         return True
 
     def estimate(self, stamp_ns: int) -> PoseEstimate:
+        self.stamp_ns = stamp_ns  # stamp being estimated, readable by an injected clock
         if self._drop_until_ns is not None and stamp_ns >= self._drop_until_ns:
             self._drop_until_ns = None
         if self._jump_until_ns is not None and stamp_ns >= self._jump_until_ns:
