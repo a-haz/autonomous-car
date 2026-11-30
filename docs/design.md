@@ -1684,6 +1684,18 @@ Staffing assumption: one implementer. The fourteen numbers below are milestones,
 - Files: `ndt_omp` pin, offline mapper, checked-in `figure8_v0/ndt.pcd`, `/scenario/inject/loc_drop`
 - Depends on: PR-06a
 - What: Algorithm + 30 ms budget. cuVSLAM not required in sim.
+- G2 status on the Python stand-in (Nov 30, 2026): `test_g2_gate.py` runs the G2 row end to end. Brain A centerline with the shared Stanley drives one closed-loop lap of the figure-8 through the command gate and supervisor, on EkfLoc with NDT against the built cell map and the default fixed R. There is no GT pose in the loop; ground truth only feeds the simulated sensors, GT perception and the scoring. Each lap includes a 2 s loc_drop at 30 s. All six runs pass the pass rule written before measuring: lap completed, 0 collisions, lateral error under 0.50 m, loc alive with no HOLD, and one DEGRADED episode for the drop.
+
+  | Run | Seed | Rear max m | Rear RMS m | Front max m | Front RMS m | Collisions | Final | DEGRADED s | NDT accepted | Rejected | Not converged | Slow |
+  |---|---|---|---|---|---|---|---|---|---|---|---|---|
+  | nominal | 0 | 0.1868 | 0.1002 | 0.0398 | 0.0156 | 0 | RUNNING | 1.52 | 842 | 0 | 7 | 0 |
+  | nominal | 1 | 0.3000 | 0.1081 | 0.3248 | 0.0397 | 0 | RUNNING | 1.52 | 848 | 0 | 1 | 0 |
+  | nominal | 2 | 0.3000 | 0.1143 | 0.3401 | 0.0402 | 0 | RUNNING | 1.52 | 845 | 0 | 4 | 0 |
+  | GNSS off | 0 | 0.1892 | 0.0994 | 0.0507 | 0.0167 | 0 | RUNNING | 1.52 | 843 | 0 | 6 | 0 |
+  | GNSS off | 1 | 0.3000 | 0.1092 | 0.3248 | 0.0391 | 0 | RUNNING | 1.52 | 847 | 0 | 2 | 0 |
+  | GNSS off | 2 | 0.3000 | 0.1132 | 0.3401 | 0.0400 | 0 | RUNNING | 1.52 | 846 | 0 | 3 | 0 |
+
+  "GNSS off" mutes GNSS for the whole lap after the first second, so NDT is the only absolute fix. The 0.3000 m rear maxima of seeds 1 and 2 are their 0.3 m start offsets. `tools/gates/g2.py` prints this table. This is not the final G2 pass: the ndt_omp pin and a recorded `ndt.pcd` are still open, and the matcher here is the Python v0 stand-in on a synthetic map.
 
 ### PR-07a: Perc interface + `perc_source` flag
 
