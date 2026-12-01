@@ -1696,6 +1696,18 @@ Staffing assumption: one implementer. The fourteen numbers below are milestones,
   | GNSS off | 2 | 0.3000 | 0.1132 | 0.3401 | 0.0400 | 0 | RUNNING | 1.52 | 846 | 0 | 3 | 0 |
 
   "GNSS off" mutes GNSS for the whole lap after the first second, so NDT is the only absolute fix. The 0.3000 m rear maxima of seeds 1 and 2 are their 0.3 m start offsets. `tools/gates/g2.py` prints this table. This is not the final G2 pass: the ndt_omp pin and a recorded `ndt.pcd` are still open, and the matcher here is the Python v0 stand-in on a synthetic map.
+- G2 map change on the Python stand-in (Dec 1, 2026): `test_g2_map_change.py` runs the GNSS-off lap again with the world the lidar sees changed from the map, while `ndt_cells.csv` stays as built. The change is drawn by `perturb_map()` in `lidar2d.py` from its own seeded random stream (seed 5000 plus the run seed). Mild moves 20 % of the poles by up to 0.3 m and removes 10 %. Strong moves 40 % by up to 0.6 m, removes 25 % and adds six 1 m boxes 3 m beside the centerline, never on the driving line. The pass rule is the same as above and was fixed before measuring. Position error is the EKF estimate against ground truth, over the whole lap and after the first second (the larger whole-lap values are the initial GNSS fix).
+
+  | Level | Seed | Rear max m | Rear RMS m | Front max m | Front RMS m | Collisions | Final | DEGRADED s | NDT accepted | Rejected | Not converged | Slow | Pos err m | Pos err after 1 s m | Pass |
+  |---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
+  | mild | 0 | 0.1984 | 0.1010 | 0.0496 | 0.0181 | 0 | RUNNING | 1.52 | 805 | 0 | 42 | 2 | 0.1638 | 0.0446 | yes |
+  | mild | 1 | 0.3000 | 0.1099 | 0.3290 | 0.0406 | 0 | RUNNING | 1.52 | 774 | 0 | 74 | 1 | 0.4760 | 0.0479 | yes |
+  | mild | 2 | 0.3000 | 0.1145 | 0.3458 | 0.0411 | 0 | RUNNING | 1.52 | 839 | 0 | 10 | 0 | 0.9099 | 0.0501 | yes |
+  | strong | 0 | 0.6420 | 0.6348 | 0.9739 | 0.9635 | 0 | HOLD | 2.28 | 1901 | 29 | 48 | 2 | 0.6425 | 0.6425 | no |
+  | strong | 1 | 0.3000 | 0.0873 | 0.3109 | 0.0245 | 0 | HOLD | 3.00 | 134 | 0 | 1846 | 0 | 0.4760 | 0.1414 | no |
+  | strong | 2 | 0.3000 | 0.1397 | 0.3398 | 0.0283 | 0 | HOLD | 3.00 | 1943 | 0 | 37 | 0 | 0.9099 | 0.0791 | no |
+
+  The mild change passes on all three seeds. The strong change fails on all three: seed 0 drifts about 0.6 m and holds at 4.7 s, seed 1 stops converging and holds at 17.9 s, and seed 2 does not get a fix back after the loc_drop and holds at 33.1 s, so the strong test is kept as a known failure and nothing was tuned for it. The slow counts depend on the machine, so they vary a little between runs. `tools/gates/g2.py --map-change` prints this table. The ndt_omp pin and a recorded `ndt.pcd` are still open.
 
 ### PR-07a: Perc interface + `perc_source` flag
 

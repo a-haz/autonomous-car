@@ -119,3 +119,72 @@ class SimLidar2D:
         ok = np.isfinite(ranges)
         return np.column_stack([ranges[ok] * np.cos(self.angles[ok]),
                                 ranges[ok] * np.sin(self.angles[ok])])
+
+
+# Map-change perturbation (PR-06b robustness). The world the simulated lidar
+# scans differs from the map the matcher uses: some poles moved, some
+# removed, and at the strong level unmapped boxes beside the track. It
+# draws from its own seeded Generator, separate from the lidar noise.
+MAP_CHANGE_LEVELS = {
+    # level: (share of poles moved, max move m, share of poles removed, boxes added)
+    "mild": (0.20, 0.3, 0.10, 0),
+    "strong": (0.40, 0.6, 0.25, 6),
+}
+BOX_SIZE_M = 1.0
+BOX_LATERAL_M = 3.0
+
+
+def perturb_map(lmap: LandmarkMap, level: str, seed: int,
+                centerline_xy: NDArray[np.float64] | None = None,
+                min_box_clear_m: float = 1.775) -> tuple[LandmarkMap, list[tuple[float, float, float]]]:
+    """Return (perturbed world, boxes as (x, y, yaw) centres).
+
+    Poles are shuffled once: the first round(share_removed * P) are removed,
+    the next round(share_moved * P) are moved by a distance drawn uniformly
+    in [0, max_move] in a uniform random direction. Boxes (BOX_SIZE_M
+    square, added as four wall segments) are centred BOX_LATERAL_M left or
+    right of an evenly spread set of centerline samples, and a candidate is
+    skipped if its centre is closer than min_box_clear_m to the centerline
+    or closer than 1.0 m to a pole.
+    """
+    moved_share, max_move, removed_share, n_boxes = MAP_CHANGE_LEVELS[level]
+    rng = np.random.default_rng(seed)
+    poles = lmap.poles.copy()
+    p = len(poles)
+    order = rng.permutation(p)
+    n_rm, n_mv = int(round(removed_share * p)), int(round(moved_share * p))
+    rm, mv = order[:n_rm], order[n_rm:n_rm + n_mv]
+    ang = rng.uniform(-math.pi, math.pi, len(mv))
+    dist = rng.uniform(0.0, max_move, len(mv))
+    poles[mv, 0] += dist * np.cos(ang)
+    poles[mv, 1] += dist * np.sin(ang)
+    poles = np.delete(poles, rm, axis=0)
+    walls = [lmap.walls]
+    boxes: list[tuple[float, float, float]] = []
+    if n_boxes:
+        if centerline_xy is None:
+            raise ValueError("boxes need the centerline")
+        cl = np.asarray(centerline_xy, float)
+        n = len(cl)
+        start = int(rng.integers(0, n))
+        for k in range(4 * n_boxes):
+            if len(boxes) == n_boxes:
+                break
+            i = (start + k * n // (4 * n_boxes)) % n  # candidates spread over the lap
+            a, b = cl[i], cl[(i + 1) % n]
+            yaw = math.atan2(b[1] - a[1], b[0] - a[0])
+            side = 1.0 if rng.random() < 0.5 else -1.0
+            cx = a[0] - side * BOX_LATERAL_M * math.sin(yaw)
+            cy = a[1] + side * BOX_LATERAL_M * math.cos(yaw)
+            if np.min(np.hypot(cl[:, 0] - cx, cl[:, 1] - cy)) < min_box_clear_m:
+                continue
+            if len(poles) and np.min(np.hypot(poles[:, 0] - cx, poles[:, 1] - cy)) < 1.0:
+                continue
+            if any(math.hypot(cx - bx, cy - by) < 10.0 for bx, by, _ in boxes):
+                continue
+            h = 0.5 * BOX_SIZE_M
+            c, s = math.cos(yaw), math.sin(yaw)
+            corners = [(cx + c * u - s * v, cy + s * u + c * v) for u, v in ((-h, -h), (h, -h), (h, h), (-h, h))]
+            walls.append(np.array([(*corners[j], *corners[(j + 1) % 4]) for j in range(4)]))
+            boxes.append((cx, cy, yaw))
+    return LandmarkMap(poles, np.vstack(walls)), boxes
