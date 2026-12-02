@@ -1700,14 +1700,15 @@ Staffing assumption: one implementer. The fourteen numbers below are milestones,
 
   | Level | Seed | Rear max m | Rear RMS m | Front max m | Front RMS m | Collisions | Final | DEGRADED s | NDT accepted | Rejected | Not converged | Slow | Pos err m | Pos err after 1 s m | Pass |
   |---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
-  | mild | 0 | 0.1984 | 0.1010 | 0.0496 | 0.0181 | 0 | RUNNING | 1.52 | 805 | 0 | 42 | 2 | 0.1638 | 0.0446 | yes |
-  | mild | 1 | 0.3000 | 0.1099 | 0.3290 | 0.0406 | 0 | RUNNING | 1.52 | 774 | 0 | 74 | 1 | 0.4760 | 0.0479 | yes |
+  | mild | 0 | 0.1984 | 0.1010 | 0.0495 | 0.0181 | 0 | RUNNING | 1.52 | 807 | 0 | 42 | 0 | 0.1638 | 0.0446 | yes |
+  | mild | 1 | 0.3000 | 0.1099 | 0.3290 | 0.0406 | 0 | RUNNING | 1.52 | 775 | 0 | 74 | 0 | 0.4760 | 0.0479 | yes |
   | mild | 2 | 0.3000 | 0.1145 | 0.3458 | 0.0411 | 0 | RUNNING | 1.52 | 839 | 0 | 10 | 0 | 0.9099 | 0.0501 | yes |
-  | strong | 0 | 0.6420 | 0.6348 | 0.9739 | 0.9635 | 0 | HOLD | 2.28 | 1901 | 29 | 48 | 2 | 0.6425 | 0.6425 | no |
+  | strong | 0 | 0.6420 | 0.6348 | 0.9739 | 0.9635 | 0 | HOLD | 2.28 | 1903 | 29 | 48 | 0 | 0.6425 | 0.6425 | no |
   | strong | 1 | 0.3000 | 0.0873 | 0.3109 | 0.0245 | 0 | HOLD | 3.00 | 134 | 0 | 1846 | 0 | 0.4760 | 0.1414 | no |
   | strong | 2 | 0.3000 | 0.1397 | 0.3398 | 0.0283 | 0 | HOLD | 3.00 | 1943 | 0 | 37 | 0 | 0.9099 | 0.0791 | no |
 
-  The mild change passes on all three seeds. The strong change fails on all three: seed 0 drifts about 0.6 m and holds at 4.7 s, seed 1 stops converging and holds at 17.9 s, and seed 2 does not get a fix back after the loc_drop and holds at 33.1 s, so the strong test is kept as a known failure and nothing was tuned for it. The slow counts depend on the machine, so they vary a little between runs. `tools/gates/g2.py --map-change` prints this table. The ndt_omp pin and a recorded `ndt.pcd` are still open.
+  The mild change passes on all three seeds. The strong change fails on all three: seed 0 drifts about 0.6 m and holds at 4.7 s, seed 1 stops converging and holds at 17.9 s, and seed 2 does not get a fix back after the loc_drop and holds at 33.1 s, so the strong test is kept as a known failure and nothing was tuned for it. `tools/gates/g2.py --map-change` prints this table. The rows above are from the gate clock described below; the Dec 1 run on the wall clock had 2, 1 and 2 slow matches for mild 0, mild 1 and strong 0, and 805, 774 and 1901 accepted, and mild 0 had a front max of 0.0496 m. The ndt_omp pin and a recorded `ndt.pcd` are still open.
+- Gate clock (Dec 2, 2026): the G2 gate tests and `tools/gates/g2.py` give `EkfLoc` a deterministic clock (`GateClock` in `test_g2_gate.py`) that counts every NDT match as 10 ms, because on the wall clock a busy machine pushed matches over 30 ms, they were skipped, and verdicts changed from run to run. With it the result depends only on the seed, a run with random match times of 10 to 29 ms gives the same estimates tick for tick (`test_g2_clock_determinism.py`), and `g2.py` still prints how many matches really took over 30 ms, for information only. `EkfLoc` keeps the wall clock as its default, and the real 30 ms budget is still checked by `test_ndt_timing_ci.py`, `tools/bench/ndt_latency.py` and the slow-clock tests in `test_g2_ndt_budget.py`.
 
 ### PR-07a: Perc interface + `perc_source` flag
 

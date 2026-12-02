@@ -13,6 +13,14 @@ changed from the map (test_g2_map_change.py: mild and strong levels) and
 adds the max position error against ground truth, over the whole lap and
 after the first second. The strong level is a known failure.
 
+The verdict uses the deterministic gate clock of test_g2_gate.py
+(GateClock): every NDT match counts as 10 ms, under the 30 ms budget, so
+the result depends only on the seed. The "wall slow" column is the number
+of matches that really took over 30 ms on this machine, for information
+only; it does not change the verdict. The real budget is checked by
+test_ndt_timing_ci.py, tools/bench/ndt_latency.py and the slow-clock tests
+in test_g2_ndt_budget.py.
+
 This is the Python v0 matcher with the built cell map, not the ndt_omp pin
 with ndt.pcd, so it is not the final G2 pass.
 """
@@ -45,10 +53,11 @@ def _passed(r: dict) -> bool:
 def map_change() -> int:
     import test_g2_map_change as mc
 
-    print("G2 map change, GNSS off after 1 s, Python NDT stand-in, built cell map unchanged, ndt_r=fixed")
+    print("G2 map change, GNSS off after 1 s, Python NDT stand-in, built cell map unchanged, ndt_r=fixed, "
+          "verdict on the gate clock")
     hdr = (f"{'level':<8}{'seed':>5}{'rear max':>10}{'rear rms':>10}{'front max':>11}{'front rms':>11}"
            f"{'coll':>6}{'final':>9}{'DEG s':>7}{'acc':>6}{'rej':>5}{'nc':>6}{'slow':>6}"
-           f"{'pos err':>9}{'>1 s':>8}  pass")
+           f"{'pos err':>9}{'>1 s':>8}  pass  wall slow")
     print(hdr)
     ok = True
     for level in ("mild", "strong"):
@@ -59,19 +68,23 @@ def map_change() -> int:
             print(f"{level:<8}{seed:>5}{r['max_rear']:>10.4f}{r['rms_rear']:>10.4f}{r['max_front']:>11.4f}"
                   f"{r['rms_front']:>11.4f}{r['collisions']:>6}{r['final']:>9}{r['deg_s']:>7.2f}{r['ndt_acc']:>6}"
                   f"{r['ndt_rej']:>5}{r['ndt_nc']:>6}{r['ndt_slow']:>6}{r['max_pos_err']:>9.4f}"
-                  f"{r['max_pos_err_1s']:>8.4f}  {'yes' if passed else 'NO'}")
+                  f"{r['max_pos_err_1s']:>8.4f}  {'yes' if passed else 'NO':<4}  {r['wall_slow']}")
     return 0 if ok else 1
 
 
 def main() -> int:
-    ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    ap = argparse.ArgumentParser(
+        description=__doc__.splitlines()[0],
+        epilog="Clock: the pass/fail verdict uses the deterministic gate clock (every NDT match counts as "
+               f"{g2.NOMINAL_MATCH_S * 1e3:.0f} ms, under the 30 ms budget), not the wall clock. The 'wall slow' "
+               "column counts matches that really took over 30 ms here, for information only.")
     ap.add_argument("--map-change", action="store_true",
                     help="run the GNSS-off lap with the mild and strong map-change worlds")
     if ap.parse_args().map_change:
         return map_change()
-    print("G2 gate, Python NDT stand-in, built cell map, ndt_r=fixed")
+    print("G2 gate, Python NDT stand-in, built cell map, ndt_r=fixed, verdict on the gate clock")
     hdr = (f"{'run':<9}{'seed':>5}{'rear max':>10}{'rear rms':>10}{'front max':>11}{'front rms':>11}"
-           f"{'coll':>6}{'final':>9}{'DEG s':>7}{'acc':>6}{'rej':>5}{'nc':>4}{'slow':>6}  pass")
+           f"{'coll':>6}{'final':>9}{'DEG s':>7}{'acc':>6}{'rej':>5}{'nc':>4}{'slow':>6}  pass  wall slow")
     print(hdr)
     ok = True
     for gnss_off in (False, True):
@@ -84,7 +97,7 @@ def main() -> int:
                 passed, ok = "NO", False
             print(f"{r['run']:<9}{seed:>5}{r['max_rear']:>10.4f}{r['rms_rear']:>10.4f}{r['max_front']:>11.4f}"
                   f"{r['rms_front']:>11.4f}{r['collisions']:>6}{r['final']:>9}{r['deg_s']:>7.2f}{r['ndt_acc']:>6}"
-                  f"{r['ndt_rej']:>5}{r['ndt_nc']:>4}{r['ndt_slow']:>6}  {passed}")
+                  f"{r['ndt_rej']:>5}{r['ndt_nc']:>4}{r['ndt_slow']:>6}  {passed:<4}  {r['wall_slow']}")
     return 0 if ok else 1
 
 

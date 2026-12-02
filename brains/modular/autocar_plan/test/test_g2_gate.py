@@ -28,17 +28,27 @@ boxes):
 - the lap is completed.
 Run "gnss_off" repeats this with GNSS muted for the whole lap after the
 first second (inject_gnss_outage), so NDT is the only absolute fix.
+
+Clock: EkfLoc times each NDT match with its injected clock and skips a
+match over the 30 ms budget. The gate gives it GateClock, which counts
+every match as NOMINAL_MATCH_S = 10 ms, so the verdict depends only on the
+seed and not on how busy the machine is. GateClock still times the real
+match with the wall clock and reports how many went over the budget, for
+information only. The real budget is checked by test_ndt_timing_ci.py,
+tools/bench/ndt_latency.py and the slow-clock tests in
+test_g2_ndt_budget.py. EkfLoc keeps the wall clock as its default.
 """
 from __future__ import annotations
 
 import math
+import time
 
 import numpy as np
 import pytest
 from autocar_command_gate.gate import Cmd, CommandGate, GateParams
 from autocar_ctrl.bicycle import L_TWIN, BicycleParams
 from autocar_ctrl.stanley import StanleyPID
-from autocar_loc.ekf import EkfLoc
+from autocar_loc.ekf import NDT_BUDGET_MS, EkfLoc
 from autocar_loc.gt_ins import Localization
 from autocar_loc.ndt2d import Ndt2D
 from autocar_perc.source import Perception
@@ -58,12 +68,43 @@ UNHEALTHY_TAIL_S = 1.0
 T_GNSS_OFF = 1.0
 T_MAX = 200.0
 NDT_R = "fixed"
+NOMINAL_MATCH_S = 0.010
 
 _LMAP = LandmarkMap.from_csv(MAP_DIR / "landmarks.csv")
 _NDT = Ndt2D.from_cell_map(MAP_DIR / "ndt_cells.csv")
 
 
-def run_gate(seed: int, frac: float, off: float, gnss_off: bool) -> dict:
+class GateClock:
+    """Deterministic EkfLoc clock: each match takes nominal_s plus U(0, jitter_s).
+
+    EkfLoc calls the clock twice per match (start, end). The returned time
+    only moves at the end of a match. The real match time is measured with
+    the wall clock alongside and only counted in wall_slow / wall_max_ms.
+    """
+
+    def __init__(self, nominal_s: float = NOMINAL_MATCH_S, jitter_s: float = 0.0, seed: int = 0) -> None:
+        assert (nominal_s + jitter_s) * 1e3 < NDT_BUDGET_MS
+        self.nominal_s, self.jitter_s = nominal_s, jitter_s
+        self.rng = np.random.default_rng(seed)
+        self.t = 0.0
+        self.calls = 0
+        self.wall_slow = 0
+        self.wall_max_ms = 0.0
+        self._w0 = 0.0
+
+    def __call__(self) -> float:
+        self.calls += 1
+        if self.calls % 2:
+            self._w0 = time.perf_counter()
+        else:
+            ms = (time.perf_counter() - self._w0) * 1e3
+            self.wall_slow += ms > NDT_BUDGET_MS
+            self.wall_max_ms = max(self.wall_max_ms, ms)
+            self.t += self.nominal_s + (self.rng.uniform(0.0, self.jitter_s) if self.jitter_s > 0.0 else 0.0)
+        return self.t
+
+
+def run_gate(seed: int, frac: float, off: float, gnss_off: bool, clock: GateClock | None = None) -> dict:
     lane = _lane()
     i0, st0 = _start(lane, frac, off)
     backend = BicycleBackend(st0, BicycleParams())
@@ -73,7 +114,9 @@ def run_gate(seed: int, frac: float, off: float, gnss_off: bool) -> dict:
         s = backend.state
         return (s.x, s.y, s.yaw, s.v)
 
-    ekf = EkfLoc(gt, seed=seed, ndt=_NDT, scan=lambda: backend.lidar.points(backend.lidar_scan()), ndt_r=NDT_R)
+    clock = GateClock() if clock is None else clock
+    ekf = EkfLoc(gt, seed=seed, ndt=_NDT, scan=lambda: backend.lidar.points(backend.lidar_scan()), ndt_r=NDT_R,
+                 clock=clock)
     loc = Localization(ekf)
     objects = _roadside_objects(lane)
     obj_polys = [_obj_poly(o) for o in objects]
@@ -143,6 +186,7 @@ def run_gate(seed: int, frac: float, off: float, gnss_off: bool) -> dict:
         "n_pose": n_pose, "n_ticks": len(t),
         "ndt_acc": ekf.n_ndt_accepted, "ndt_rej": ekf.n_ndt_rejected, "ndt_nc": ekf.n_ndt_not_converged,
         "ndt_slow": ekf.n_ndt_slow, "gnss_acc": ekf.n_fix_accepted,
+        "wall_slow": clock.wall_slow, "wall_max_ms": clock.wall_max_ms,
     }
 
 
@@ -152,7 +196,8 @@ def row(r: dict) -> str:
             f"rms={r['rms_front']:.4f} m  collisions={r['collisions']}  final={r['final']}  "
             f"DEGRADED {r['deg_s']:.2f} s ({r['deg_enters']} in/{r['deg_leaves']} out)  hold={r['hold']}  "
             f"unhealthy outside drop={r['unhealthy_outside']}  ndt acc={r['ndt_acc']} rej={r['ndt_rej']} "
-            f"nc={r['ndt_nc']} slow={r['ndt_slow']}  gnss acc={r['gnss_acc']}")
+            f"nc={r['ndt_nc']} slow={r['ndt_slow']}  gnss acc={r['gnss_acc']}  "
+            f"(info: wall-clock matches over budget={r['wall_slow']}, max {r['wall_max_ms']:.1f} ms)")
 
 
 def check(r: dict) -> None:
