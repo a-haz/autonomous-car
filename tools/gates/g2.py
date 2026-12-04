@@ -21,6 +21,11 @@ only; it does not change the verdict. The real budget is checked by
 test_ndt_timing_ci.py, tools/bench/ndt_latency.py and the slow-clock tests
 in test_g2_ndt_budget.py.
 
+With --map recorded the matcher target is
+maps/figure8_v0/ndt_cells_recorded.csv, built by tools/maps/record_ndt_map.py
+from a recorded open-loop lap placed at EKF poses, instead of the as-built
+ndt_cells.csv (scans placed at ground truth). The default is as-built.
+
 This is the Python v0 matcher with the built cell map, not the ndt_omp pin
 with ndt.pcd, so it is not the final G2 pass.
 """
@@ -40,6 +45,9 @@ for sub in cfg["pytest"]["pythonpath"].split() + ["brains/modular/autocar_plan/t
         sys.path.insert(0, p)
 
 import test_g2_gate as g2  # noqa: E402
+from autocar_loc.ndt2d import Ndt2D  # noqa: E402
+
+MAPS = {"as-built": g2.MAP_DIR / "ndt_cells.csv", "recorded": g2.MAP_DIR / "ndt_cells_recorded.csv"}
 
 
 def _passed(r: dict) -> bool:
@@ -80,11 +88,17 @@ def main() -> int:
                "column counts matches that really took over 30 ms here, for information only.")
     ap.add_argument("--map-change", action="store_true",
                     help="run the GNSS-off lap with the mild and strong map-change worlds")
-    if ap.parse_args().map_change:
+    ap.add_argument("--map", choices=sorted(MAPS), default="as-built",
+                    help="NDT cell map the matcher uses: as-built (ndt_cells.csv, default) or recorded "
+                         "(ndt_cells_recorded.csv from tools/maps/record_ndt_map.py)")
+    args = ap.parse_args()
+    if args.map != "as-built":
+        g2._NDT = Ndt2D.from_cell_map(MAPS[args.map])
+    if args.map_change:
         return map_change()
-    print("G2 gate, Python NDT stand-in, built cell map, ndt_r=fixed, verdict on the gate clock")
+    print(f"G2 gate, Python NDT stand-in, {MAPS[args.map].name}, ndt_r=fixed, verdict on the gate clock")
     hdr = (f"{'run':<9}{'seed':>5}{'rear max':>10}{'rear rms':>10}{'front max':>11}{'front rms':>11}"
-           f"{'coll':>6}{'final':>9}{'DEG s':>7}{'acc':>6}{'rej':>5}{'nc':>4}{'slow':>6}  pass  wall slow")
+           f"{'coll':>6}{'final':>9}{'DEG s':>7}{'acc':>6}{'rej':>5}{'nc':>6}{'slow':>6}  pass  wall slow")
     print(hdr)
     ok = True
     for gnss_off in (False, True):
@@ -97,7 +111,7 @@ def main() -> int:
                 passed, ok = "NO", False
             print(f"{r['run']:<9}{seed:>5}{r['max_rear']:>10.4f}{r['rms_rear']:>10.4f}{r['max_front']:>11.4f}"
                   f"{r['rms_front']:>11.4f}{r['collisions']:>6}{r['final']:>9}{r['deg_s']:>7.2f}{r['ndt_acc']:>6}"
-                  f"{r['ndt_rej']:>5}{r['ndt_nc']:>4}{r['ndt_slow']:>6}  {passed:<4}  {r['wall_slow']}")
+                  f"{r['ndt_rej']:>5}{r['ndt_nc']:>6}{r['ndt_slow']:>6}  {passed:<4}  {r['wall_slow']}")
     return 0 if ok else 1
 
 
