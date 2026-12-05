@@ -60,6 +60,19 @@ def make_backend(perc_source: str, gt_objects: Callable[[], list] | None = None)
     return GtSource(gt_objects)
 
 
+def launch_perc_source(raw: str) -> str:
+    """perc_source launch argument to the checked value (vehicle.launch.py).
+
+    The value goes through make_backend, so trt fails at launch with the
+    same PercSourceUnavailable message as everywhere else. For gt the
+    ground-truth objects are attached later by the gt node; here an empty
+    source is enough to build the backend.
+    """
+    perc = validate_perc_source(raw)
+    make_backend(perc, gt_objects=list)
+    return perc
+
+
 class Perception:
     """Front end: one backend in, latest /perception/tracked_objects out."""
 

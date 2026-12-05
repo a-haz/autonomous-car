@@ -10,6 +10,7 @@
   <depend>launch</depend>
   <depend>launch_ros</depend>
   <depend>rclpy</depend>
+  <exec_depend>autocar_perc</exec_depend>
 
   <test_depend>python3-pytest</test_depend>
 

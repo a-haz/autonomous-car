@@ -1728,6 +1728,7 @@ Staffing assumption: one implementer. The fourteen numbers below are milestones,
 - Files: launch `perc_source:=gt|trt`, tracker ABI
 - Depends on: PR-05
 - What: Planner cannot tell gt from trt.
+- Status (Dec 5, 2026): `vehicle.launch.py` takes `perc_source:=gt|trt` with gt as the default and passes the value through `autocar_perc.source.make_backend`, so `perc_source:=trt` stops the launch with the same PercSourceUnavailable message; trt is still a placeholder until the PR-07b detector exists. A replay test records the TrackedObjects dicts of the G1 static-obstacle run, feeds them back through a test-only replay backend and gets the same planner trajectory at every one of the 70 planner steps, so the planner only sees the dicts, not where they came from.
 
 ### PR-07b: Detector meets budget (G3)
 

@@ -11,6 +11,7 @@ from launch.substitutions import LaunchConfiguration
 from launch_ros.actions import Node
 
 from autocar_bringup.launch_contract import command_topics, validate_brain, validate_perc_source
+from autocar_perc.source import launch_perc_source
 
 _PKG_SHARE = Path(__file__).resolve().parents[1]
 _CYCLONE = _PKG_SHARE / "cyclone_localhost.xml"
@@ -19,7 +20,9 @@ _CYCLONE = _PKG_SHARE / "cyclone_localhost.xml"
 def _setup(context, *args, **kwargs):
     use_sim_time = LaunchConfiguration("use_sim_time").perform(context).lower() == "true"
     brain = validate_brain(LaunchConfiguration("active_brain").perform(context))
-    perc = validate_perc_source(LaunchConfiguration("perc_source").perform(context))
+    # perc_source:=gt|trt (PR-07a). The value goes through autocar_perc.make_backend,
+    # so trt stops the launch with PercSourceUnavailable until PR-07b lands.
+    perc = launch_perc_source(validate_perc_source(LaunchConfiguration("perc_source").perform(context)))
 
     common = {"use_sim_time": str(use_sim_time).lower()}
     traj_topic, cmd_topic = command_topics(brain)
