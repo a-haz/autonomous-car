@@ -1747,6 +1747,7 @@ Staffing assumption: one implementer. The fourteen numbers below are milestones,
 - Files: `autocar_autoware_adapter` resample + remap table unit tests (mocked msgs)
 - Depends on: PR-08 scorer
 - What: No Autoware runtime yet.
+- Status (Dec 6, 2026): `autocar_autoware_adapter/convert.py` landed with `autoware_to_autocar` (resample onto 64 x 0.1 s with trim and pad, map to ego with the given localization pose, degraded under 2 s, an error under 2 points) and `control_msg_to_command` for `adapter.mode:=control`, tested on plain objects shaped like the Autoware messages; there is still no Autoware runtime. It fixes the Reference Code sketch, which interpolated yaw linearly and swung through zero when a path crossed +-pi; yaw is now unwrapped before interpolating. Fed the figure-8 centerline as an Autoware trajectory, the shared Stanley/PID drives the G1 lap on all three seeds within the G1 bar (rear max 0.1789, 0.3000 and 0.3000 m against G1 Brain A's 0.1753, 0.3000 and 0.3000 m). The plan lists PR-08 as a dependency, but the converter does not need the scorer.
 
 ### PR-09b: Autoware runtime + pin (G4b)
 
