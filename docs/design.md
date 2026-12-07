@@ -1760,6 +1760,7 @@ Staffing assumption: one implementer. The fourteen numbers below are milestones,
 - Files: `autocar_alpamayo_stub/**`, `autocar_alpamayo_adapter/**` (4-cam + 16-hist + finite-diff), `g4c-stub`
 - Depends on: PR-08
 - What: Stub through the gate. Must not break A.
+- Status (Dec 7, 2026): `autocar_alpamayo_stub/stub.py` landed in plain Python with the Reference Code sketch (`stub_trajectory`, `yaw_to_R`, `R_to_yaw`) and `AlpamayoAdapter.infer`, which takes exactly 16 ego-history waypoints, turns missing cameras into black frames with a degraded flag, and derives v, a and kappa by finite difference from the 64 waypoints instead of copying them. In a 15 s straight run on the bicycle twin the stub trajectory goes through the shared Stanley/PID and the existing command gate without a single hold, and Brain A's G1 numbers do not move. There is no Alpamayo model and no GPU path yet (the student and offboard 10B backends still raise NotImplementedError), and the ROS node in `autocar_alpamayo_adapter` is not written. The plan lists PR-08 as a dependency, but the stub does not need the scorer.
 
 ### PR-11*: Alpamayo student / offboard 10B (epic, not one PR, cannot block G5)
 
