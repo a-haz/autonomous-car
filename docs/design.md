@@ -1741,6 +1741,7 @@ Staffing assumption: one implementer. The fourteen numbers below are milestones,
 - Files: injectors, `autocar_plan` lattice (`mode:=lattice`), `tools/metrics/**`, job `g4-nightly`
 - Depends on: PR-06b, PR-07b
 - What: Catalog × 3 seeds on `max` GUI. GH still only `g0-unit`/`g1-replay`.
+- Status (Dec 8, 2026): the shared scorer landed in `autocar_scenario_runner/score.py`: `ScenarioScore` and `evaluate` as in the Reference Code, a builder that scores a recorded bicycle twin run (collisions, gate holds, max lateral error at both axles, max longitudinal jerk, time, disengage reason) and a small reader for `scenarios/catalog.yaml` that needs no YAML library. The injectors, the lattice planner, `tools/metrics` and `g4-nightly` have not landed, so red light violations and unheld loc losses are always 0 for now. Brain A's G1 figure-8 runs and the Brain C stub straight run now go through the same scorer with the same 0.50 m lateral bar and the gate's jerk limit, and all of them pass; Brain A's scores match the printed G1 numbers.
 
 ### PR-09a: Autoware converter only
 
