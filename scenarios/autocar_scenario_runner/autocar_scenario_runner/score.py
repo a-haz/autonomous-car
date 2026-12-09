@@ -13,10 +13,12 @@ brain:
   window so the figure-8 crossing cannot snap onto the other branch;
 - max_long_jerk: the largest |jerk| from the recorded speed, by finite
   difference (accel between samples, then jerk between accel midpoints);
-- time_s: time of the last sample minus the first.
+- time_s: time of the last sample minus the first;
+- loc_lost_unheld: ticks where loc health (what the supervisor is fed) is
+  bad and the supervisor state is still RUNNING.
 
-red_light_violations and loc_lost_unheld stay 0 until the catalog injectors
-exist; score_run adds a note saying so.
+red_light_violations stays 0 until the red light injector exists; score_run
+adds a note saying so.
 """
 from __future__ import annotations
 
@@ -40,6 +42,7 @@ class ScenarioScore:
     time_s: float
     disengage_reason: str
     notes: list[str] = field(default_factory=list)
+    excursion_m: float | None = None  # catalog lost_loc check, set by the lost_loc scenario
 
 
 def evaluate(raw: ScenarioScore, *, max_lat: float, max_jerk: float) -> ScenarioScore:
@@ -54,7 +57,7 @@ def evaluate(raw: ScenarioScore, *, max_lat: float, max_jerk: float) -> Scenario
     return raw
 
 
-INJECTORS_NOTE = "red_light_violations and loc_lost_unheld are 0 because the injectors are not in yet"
+INJECTORS_NOTE = "red_light_violations is 0 because the red light injector is not in yet"
 
 
 @dataclass(slots=True)
@@ -67,6 +70,8 @@ class Sample:
     v: float
     contacts: int = 0
     gate_verdict: str = ""     # "pass" | "clip" | "hold", "" when no gate in the loop
+    sup_state: str = ""        # supervisor state name this tick, "" when no supervisor in the loop
+    loc_ok: bool = True        # loc health as fed to the supervisor this tick
 
 
 def _seg_dist(px: float, py: float, ax: float, ay: float, bx: float, by: float) -> float:
@@ -143,7 +148,8 @@ def score_run(samples: list[Sample], path: list[tuple[float, float]], *, scenari
         notes.append("no command gate in this run, gate_holds counts nothing")
     return ScenarioScore(
         scenario_id=scenario_id, brain=brain, seed=seed, passed=False,
-        collisions=sum(s.contacts for s in samples), red_light_violations=0, loc_lost_unheld=0,
+        collisions=sum(s.contacts for s in samples), red_light_violations=0,
+        loc_lost_unheld=sum((not s.loc_ok) and s.sup_state == "RUNNING" for s in samples),
         gate_holds=sum(s.gate_verdict == "hold" for s in samples),
         max_lat_err_m=max(max_rear, max_front), max_long_jerk=max(abs(j) for j in jerk) if jerk else 0.0,
         time_s=samples[-1].t - samples[0].t, disengage_reason=disengage_reason, notes=notes)
@@ -154,15 +160,20 @@ class Catalog:
     site: str
     seeds: tuple[int, ...]
     scenario_ids: tuple[str, ...]
+    params: dict[str, dict[str, float]] = field(default_factory=dict)
+    inject: dict[str, str] = field(default_factory=dict)
 
 
 def load_catalog(path: str | Path) -> Catalog:
     """site, seeds and scenario ids from scenarios/catalog.yaml.
 
-    A small reader for this file's layout (top-level `key: value` lines and
-    `- id: name` list items) so the scorer needs no YAML dependency.
+    A small reader for this file's layout (top-level `key: value` lines,
+    `- id: name` list items, and per scenario `inject: /service` and a flow map
+    `params: { key: number, ... }`) so the scorer needs no YAML dependency.
     """
     site, seeds, ids = "", None, []
+    params: dict[str, dict[str, float]] = {}
+    inject: dict[str, str] = {}
     for raw in Path(path).read_text().splitlines():
         line = raw.split("#", 1)[0].rstrip()
         if not line.strip():
@@ -180,6 +191,17 @@ def load_catalog(path: str | Path) -> Catalog:
         item = line.strip()
         if item.startswith("- id:"):
             ids.append(item[len("- id:"):].strip())
+            params[ids[-1]] = {}
+        elif ids and item.startswith("inject:"):
+            inject[ids[-1]] = item[len("inject:"):].strip()
+        elif ids and item.startswith("params:"):
+            body = item[len("params:"):].strip()
+            if not (body.startswith("{") and body.endswith("}")):
+                raise ValueError(f"params must be a flow map, got {body!r}")
+            for kv in body[1:-1].split(","):
+                if kv.strip():
+                    k, _, v = kv.partition(":")
+                    params[ids[-1]][k.strip()] = float(v)
     if not seeds or not ids:
         raise ValueError(f"{path}: catalog needs seeds and at least one scenario id")
-    return Catalog(site, seeds, tuple(ids))
+    return Catalog(site, seeds, tuple(ids), params, inject)
