@@ -67,7 +67,7 @@ def test_loc_lost_unheld_counts_synthetic_trace():
             for x in s]
     assert score_run(held, path, scenario_id="t", brain="A", seed=0, wheelbase_m=2.0, disengage_reason="",
                      closed=False).loc_lost_unheld == 0
-    assert INJECTORS_NOTE in sc.notes and "red light" in INJECTORS_NOTE and "loc" not in INJECTORS_NOTE
+    assert INJECTORS_NOTE in sc.notes and "cut_in" in INJECTORS_NOTE and "loc" not in INJECTORS_NOTE
 
 
 def _run_scored(seed: int, monkeypatch, ignore_loc: bool = False):

@@ -15,10 +15,11 @@ brain:
   difference (accel between samples, then jerk between accel midpoints);
 - time_s: time of the last sample minus the first;
 - loc_lost_unheld: ticks where loc health (what the supervisor is fed) is
-  bad and the supervisor state is still RUNNING.
+  bad and the supervisor state is still RUNNING;
+- red_light_violations: crossings of a stop line (line_d going from < 0 to
+  >= 0 between two samples) while that line's lanelet is RED at either sample.
 
-red_light_violations stays 0 until the red light injector exists; score_run
-adds a note saying so.
+cut_in has no injector yet; score_run adds a note saying so.
 """
 from __future__ import annotations
 
@@ -57,7 +58,7 @@ def evaluate(raw: ScenarioScore, *, max_lat: float, max_jerk: float) -> Scenario
     return raw
 
 
-INJECTORS_NOTE = "red_light_violations is 0 because the red light injector is not in yet"
+INJECTORS_NOTE = "cut_in is not scored because the cut_in injector is not in yet"
 
 
 @dataclass(slots=True)
@@ -72,6 +73,8 @@ class Sample:
     gate_verdict: str = ""     # "pass" | "clip" | "hold", "" when no gate in the loop
     sup_state: str = ""        # supervisor state name this tick, "" when no supervisor in the loop
     loc_ok: bool = True        # loc health as fed to the supervisor this tick
+    line_d: float | None = None  # front axle station minus the stop line station, m (< 0 before it)
+    line_red: bool = False       # the stop line's lanelet is RED on /map/lights this tick
 
 
 def _seg_dist(px: float, py: float, ax: float, ay: float, bx: float, by: float) -> float:
@@ -129,6 +132,17 @@ def long_jerk(samples: list[Sample]) -> list[float]:
     return [(acc[k + 1] - acc[k]) / (mid[k + 1] - mid[k]) for k in range(len(acc) - 1)]
 
 
+def red_light_crossings(samples: list[Sample]) -> int:
+    """Stop line crossings while its lanelet is RED."""
+    n = 0
+    for a, b in zip(samples, samples[1:]):
+        if a.line_d is None or b.line_d is None:
+            continue
+        if a.line_d < 0.0 <= b.line_d and (a.line_red or b.line_red):
+            n += 1
+    return n
+
+
 def score_run(samples: list[Sample], path: list[tuple[float, float]], *, scenario_id: str, brain: str, seed: int,
               wheelbase_m: float, disengage_reason: str, closed: bool = True,
               start_idx: int | None = None) -> ScenarioScore:
@@ -148,7 +162,7 @@ def score_run(samples: list[Sample], path: list[tuple[float, float]], *, scenari
         notes.append("no command gate in this run, gate_holds counts nothing")
     return ScenarioScore(
         scenario_id=scenario_id, brain=brain, seed=seed, passed=False,
-        collisions=sum(s.contacts for s in samples), red_light_violations=0,
+        collisions=sum(s.contacts for s in samples), red_light_violations=red_light_crossings(samples),
         loc_lost_unheld=sum((not s.loc_ok) and s.sup_state == "RUNNING" for s in samples),
         gate_holds=sum(s.gate_verdict == "hold" for s in samples),
         max_lat_err_m=max(max_rear, max_front), max_long_jerk=max(abs(j) for j in jerk) if jerk else 0.0,

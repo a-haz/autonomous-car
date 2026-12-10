@@ -6,10 +6,21 @@ Pure Python core; the ROS node publishes plan() output on
 /brains/a/command. This package has no Stanley of its own.
 
 Trajectory rows are (t, x, y, yaw, v), 64 x 0.1 s (docs/design.md).
+
+Stop lines (PR-08 red_light): optional. A CenterlinePlanner built without
+stop lines behaves exactly as before (red on its own lanelet zeroes v). Built
+with stop lines, a red light on its own lanelet (bound by lanelet_id through
+/map/lights, never the nearest bulb) only matters for a stop line of that
+lanelet ahead within the plan: v is capped by a constant-deceleration ramp,
+sqrt(2 A_STOP d), to zero STOP_MARGIN_M before the line, and the cap goes
+away when the light is no longer red. The gate still owns the jerk clamp.
 """
 from __future__ import annotations
 
+import csv
 import math
+from pathlib import Path
+from typing import NamedTuple
 
 import numpy as np
 from numpy.typing import NDArray
@@ -28,6 +39,23 @@ V_STATIC = 0.2
 CLASS_TRAFFIC_LIGHT = 5
 CLASS_STATIC = 6
 LIGHT_RED = 1
+# Planner comfort stop for a red stop line: half the gate's comfort hold
+# deceleration (a_hold = 3.0 m/s^2), aiming the front axle 2.0 m short of the line.
+A_STOP = 1.5
+STOP_MARGIN_M = 2.0
+
+
+class StopLine(NamedTuple):
+    lanelet_id: int
+    s: float  # arc length along the lane centerline, m
+    x: float
+    y: float
+
+
+def load_stop_lines(path: str | Path) -> list[StopLine]:
+    """maps/<site>/stop_lines.csv: lanelet_id,s,x,y per row."""
+    with open(path, newline="") as f:
+        return [StopLine(int(r["lanelet_id"]), float(r["s"]), float(r["x"]), float(r["y"])) for r in csv.DictReader(f)]
 
 
 def _arc(xy: NDArray[np.float64]) -> NDArray[np.float64]:
@@ -83,14 +111,20 @@ def light_is_red(lights: dict, lanelet_id: int) -> bool:
 
 
 def plan(centerline_xy: NDArray[np.float64], v_cruise: float, static_pts: NDArray[np.float64],
-         light_red: bool, half_w: float = HALF_W) -> NDArray[np.float64]:
+         light_red: bool, half_w: float = HALF_W, stop_at_m: float | None = None) -> NDArray[np.float64]:
     """Resample the lane ahead at v_cruise; zero v if red or a static object is in the corridor.
 
     The geometry is kept when stopping so the controller still has a heading.
+    stop_at_m (arc length from the first point) caps v by the A_STOP ramp to
+    zero there; it is only passed for a red stop line.
     """
     traj = resample_centerline(centerline_xy, v_cruise)
     if light_red or static_in_path(traj, static_pts, half_w):
         traj[:, 4] = 0.0
+    elif stop_at_m is not None:
+        total = float(_arc(centerline_xy)[-1])
+        s_q = np.clip(v_cruise * np.arange(N) * DT, 0.0, total)
+        traj[:, 4] = np.minimum(traj[:, 4], np.sqrt(2.0 * A_STOP * np.maximum(0.0, stop_at_m - s_q)))
     return traj
 
 
@@ -129,7 +163,7 @@ class CenterlinePlanner:
     cannot snap the plan onto the other branch, then calls plan()."""
 
     def __init__(self, lane_xy: NDArray[np.float64], lanelet_id: int, v_cruise: float,
-                 half_w: float = HALF_W, closed: bool = True) -> None:
+                 half_w: float = HALF_W, closed: bool = True, stop_lines: list[StopLine] | None = None) -> None:
         lane = np.asarray(lane_xy, dtype=np.float64)
         if closed and np.hypot(*(lane[-1] - lane[0])) < 1e-6:
             lane = lane[:-1]
@@ -141,6 +175,9 @@ class CenterlinePlanner:
         self.idx: int | None = None
         ds = np.linalg.norm(np.diff(lane, axis=0), axis=1)
         self._ds = float(np.mean(ds))
+        self.stop_lines = None if stop_lines is None else list(stop_lines)
+        self._s = _arc(lane)
+        self._lap = float(self._s[-1] + (np.hypot(*(lane[0] - lane[-1])) if closed else 0.0))
 
     def _locate(self, x: float, y: float, window_m: float = 10.0) -> int:
         m = len(self.lane)
@@ -166,4 +203,19 @@ class CenterlinePlanner:
 
     def step(self, pose: tuple[float, float, float], tracked: dict, lights: dict) -> NDArray[np.float64]:
         ahead = self.lane_ahead(pose[0], pose[1])
-        return plan(ahead, self.v_cruise, static_xy(tracked), light_is_red(lights, self.lanelet_id), self.half_w)
+        if self.stop_lines is None:
+            return plan(ahead, self.v_cruise, static_xy(tracked), light_is_red(lights, self.lanelet_id), self.half_w)
+        return plan(ahead, self.v_cruise, static_xy(tracked), False, self.half_w,
+                    stop_at_m=self._red_stop_at(float(_arc(ahead)[-1]), lights))
+
+    def _red_stop_at(self, ahead_m: float, lights: dict) -> float | None:
+        """Where to stop for the nearest red stop line of this lanelet ahead, or None."""
+        here = float(self._s[self.idx])
+        best = None
+        for ln in self.stop_lines:
+            if ln.lanelet_id != self.lanelet_id or not light_is_red(lights, ln.lanelet_id):
+                continue
+            d = (ln.s - here) % self._lap if self.closed else ln.s - here
+            if 0.0 <= d <= ahead_m and (best is None or d < best):
+                best = d
+        return None if best is None else best - STOP_MARGIN_M
