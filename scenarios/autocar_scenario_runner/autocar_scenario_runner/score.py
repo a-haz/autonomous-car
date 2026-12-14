@@ -44,6 +44,7 @@ class ScenarioScore:
     disengage_reason: str
     notes: list[str] = field(default_factory=list)
     excursion_m: float | None = None  # catalog lost_loc check, set by the lost_loc scenario
+    planner_slams: int | None = None  # catalog cut_in check, set by the cut_in scenario
 
 
 def evaluate(raw: ScenarioScore, *, max_lat: float, max_jerk: float) -> ScenarioScore:
