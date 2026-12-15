@@ -21,8 +21,9 @@ Pass rule, written before measuring:
   to v = 0; max lateral error within the G1 0.50 m bar.
 - Control: the same run with the planner and the gate both ignoring the
   actor (it is left out of what they see) fails, with collisions >= 1.
-Measured: Brain A collides on all three seeds and is strict xfail (see
-BRAIN_A_XFAIL); the pass rule above was not changed.
+Measured: on Dec 14 Brain A collided on all three seeds (gate RSS on the
+center distance). With the bumper to bumper gap (Dec 15) seeds 0 and 2 pass
+and seed 1 is strict xfail (see BRAIN_A_XFAIL); the pass rule was not changed.
 Reported, not barred: min gap between footprints, gate holds and RSS holds,
 time from the actor appearing to the car stopping (v < 0.05), peak jerk.
 """
@@ -146,7 +147,7 @@ def run_cut_in(seed: int, *, ignore_actor: bool = False) -> dict:
                 slams += 1
         lead = None
         if actor is not None and not ignore_actor:
-            lead = select_lead([(ci.CLASS_CAR, actor.x, actor.y)], pose.xyyaw(), st.v, gp, [act["v"]])
+            lead = select_lead([(ci.CLASS_CAR, actor.x, actor.y)], pose.xyyaw(), st.v, gp, [act["v"]], [actor.l])
         pfx, pfy = pose.x + L_TWIN * math.cos(pose.theta), pose.y + L_TWIN * math.sin(pose.theta)
         e, th, vref, _ = closest_frenet((pfx, pfy, pose.theta), traj)
         raw = Cmd(t, ctrl.lateral(e, th, st.v), ctrl.longitudinal(st.v, vref, g1.DT_CTRL), False, k, "A")
@@ -195,15 +196,17 @@ def test_cut_in_spec_and_merge():
     assert not ci.plan_slams([5.0, 5.0], [0.0, 0.1], 5.0, 3.0)
 
 
-BRAIN_A_XFAIL = (
-    "gate RSS takes dx from base_link to the actor center (select_lead), so it panics at dx 4.58 m "
-    "(rss_dmin at 5.0 vs 3.139 m/s) but the footprints already touch at dx 4.95 m (2.70 m base_link "
-    "rectangle plus half the 4.5 m actor); measured contact ticks 1077, 1077, 1078 on seeds 0, 1, 2, min gap 0"
-)
+BRAIN_A_XFAIL = {
+    1: "the merging actor's center enters the corridor at 3.18 s with a bumper gap of 0.562 m against an RSS "
+       "dmin of 4.755 m at 5.122 m/s; the gate holds from there and the gap along heading bottoms out at 0.012 m, "
+       "but the actor is 6.1 deg off the lane heading and its rear corner touches the ego footprint: 13 contact "
+       "ticks from 3.82 to 4.06 s after it appears",
+}
 
 
-@pytest.mark.parametrize("seed", [pytest.param(s, marks=pytest.mark.xfail(strict=True, reason=BRAIN_A_XFAIL))
-                                  for s in ci.spec_from_catalog(CATALOG).seeds])
+@pytest.mark.parametrize("seed", [
+    pytest.param(s, marks=pytest.mark.xfail(strict=True, reason=BRAIN_A_XFAIL[s])) if s in BRAIN_A_XFAIL else s
+    for s in ci.spec_from_catalog(CATALOG).seeds])
 def test_cut_in_brain_a(seed):
     r = run_cut_in(seed)
     sc = r["sc"]

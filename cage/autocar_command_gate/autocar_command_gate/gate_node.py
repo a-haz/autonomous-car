@@ -40,6 +40,7 @@ class GateNode(Node):
         self._v = 0.0
         self._collision = False
         self._objects: list[tuple[int, float, float]] = []
+        self._lengths: list[float] = []
         self._pub = self.create_publisher(VehicleCommand, "/vehicle/command", 10)
         self._status = self.create_publisher(GateStatus, "/gate/status", 10)
         self._health = self.create_publisher(BrainHealth, "/gate/health", 10)
@@ -106,6 +107,7 @@ class GateNode(Node):
         self._objects = [
             (int(o.classification), o.pose.position.x, o.pose.position.y) for o in msg.objects
         ]
+        self._lengths = [float(o.dimensions.x) for o in msg.objects]
 
     def _supervisor_state(self, now: float) -> str:
         """Last supervisor state; a silent supervisor counts as INIT (comfort HOLD)."""
@@ -115,7 +117,8 @@ class GateNode(Node):
 
     def _tick(self) -> None:
         now = self._now()
-        lead = select_lead(self._objects, self._pose, self._v, self._gate.p)
+        lead = select_lead(self._objects, self._pose, self._v, self._gate.p,
+                           lengths=self._lengths)
         out = self._gate.tick(
             now,
             self._incoming,

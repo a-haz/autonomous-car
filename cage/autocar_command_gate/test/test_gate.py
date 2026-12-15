@@ -189,3 +189,27 @@ def test_slice_to_xy_centroids() -> None:
     assert xy.shape == (1, 2)
     assert abs(xy[0, 0] - 1.5) < 1e-5
     assert abs(xy[0, 1] - 1.5) < 1e-5
+
+
+def test_rss_gap_is_bumper_to_bumper() -> None:
+    from autocar_command_gate.gate import bumper_gap
+    p = GateParams()
+    assert p.ego_front_m == 2.70  # base_link to front bumper: the L x track chassis rectangle
+    # 4.5 m actor centred 10 m ahead of base_link: 10 - 2.70 - 4.5 / 2 = 5.05 m by hand.
+    assert abs(bumper_gap(10.0, 4.5, p) - 5.05) < 1e-12
+    # Footprints just touching: ego front bumper on the actor's rear edge.
+    assert bumper_gap(p.ego_front_m + 0.5 * 4.5, 4.5, p) == 0.0
+    lead = select_lead([(1, 10.0, 0.0)], (0.0, 0.0, 0.0), 8.0, p, [3.0], [4.5])
+    assert lead is not None and abs(lead.dx - 10.0) < 1e-12 and abs(lead.gap - 5.05) < 1e-12
+
+
+def test_rss_holds_on_bumper_gap_not_center_distance() -> None:
+    from autocar_command_gate.gate import Lead, bumper_gap
+    p = GateParams()
+    gate = CommandGate(p)
+    dmin = rss_dmin(5.0, 3.0, p)
+    dx = dmin + p.ego_front_m  # center distance clears RSS, the bumper gap (4.5 m lead) does not
+    lead = Lead(dx=dx, v_rel=-2.0, v_ego=5.0, v_lead=3.0, gap=bumper_gap(dx, 4.5, p))
+    out = gate.tick(0.0, _healthy_cmd(0.0, accel=0.0), "RUNNING", lead, np.zeros((0, 2), np.float32),
+                    (0.0, 0.0, 0.0), 5.0, False)
+    assert out.verdict == "hold" and out.reason == "rss"

@@ -27,6 +27,9 @@ class GateParams:
     v_degrade: float = 4.0
     track_m: float = 1.55
     r_inflate: float = 0.30
+    # Ego footprint ahead of base_link (rear axle): the L x track chassis rectangle,
+    # so the front bumper is L = 2.70 m (twin) ahead of base_link. RSS gap offsets live here.
+    ego_front_m: float = 2.70
 
 
 @dataclass(slots=True)
@@ -41,10 +44,20 @@ class Cmd:
 
 @dataclass(slots=True)
 class Lead:
-    dx: float
+    dx: float          # base_link to the lead's center, along heading
     v_rel: float
     v_ego: float
     v_lead: float
+    gap: float | None = None  # ego front bumper to the lead's rear edge; RSS uses it when set
+
+
+def bumper_gap(dx_center: float, lead_length_m: float, p: GateParams) -> float:
+    """Longitudinal gap from ego's front bumper to the lead's rear edge, m (0 when touching)."""
+    return dx_center - (p.ego_front_m + 0.5 * lead_length_m)
+
+
+def _rss_gap(lead: Lead) -> float:
+    return lead.dx if lead.gap is None else lead.gap
 
 
 def rss_dmin(v_r: float, v_f: float, p: GateParams) -> float:
@@ -110,8 +123,13 @@ def select_lead(
     v_ego: float,
     p: GateParams,
     v_leads: list[float] | None = None,
+    lengths: list[float] | None = None,
 ) -> Lead | None:
-    """Closest CLASS_CAR/TRUCK/PED/CYCLIST in the 1.5 s corridor."""
+    """Closest CLASS_CAR/TRUCK/PED/CYCLIST in the 1.5 s corridor ahead of the front bumper.
+
+    Distances along heading are bumper to bumper; the returned Lead carries the bumper-to-bumper gap (bumper_gap) with the
+    object's length from ``lengths`` (0, a point, when not given).
+    """
     x, y, yaw = pose_xyyaw
     c, s = np.cos(yaw), np.sin(yaw)
     half = 0.5 * p.track_m + p.r_inflate
@@ -123,12 +141,15 @@ def select_lead(
             continue
         dx = c * (ox - x) + s * (oy - y)
         dy = -s * (ox - x) + c * (oy - y)
-        if dx < 0.0 or dx > horizon or abs(dy) > half:
+        length = 0.0 if lengths is None else float(lengths[i])
+        gap = bumper_gap(dx, length, p)
+        # The corridor runs horizon metres ahead of the front bumper, like the RSS gap.
+        if dx < 0.0 or gap > horizon or abs(dy) > half:
             continue
-        if dx < best_dx:
-            best_dx = dx
+        if gap < best_dx:
+            best_dx = gap
             v_lead = 0.0 if v_leads is None else v_leads[i]
-            best = Lead(dx=dx, v_rel=v_lead - v_ego, v_ego=v_ego, v_lead=v_lead)
+            best = Lead(dx=dx, v_rel=v_lead - v_ego, v_ego=v_ego, v_lead=v_lead, gap=gap)
     return best
 
 
@@ -192,7 +213,7 @@ class CommandGate:
                 desired_accel = 0.0
                 cmd = Cmd(cmd.stamp_s, cmd.steer, 0.0, False, cmd.seq, cmd.source)
 
-        if lead is not None and lead.dx < rss_dmin(lead.v_ego, lead.v_lead, self.p):
+        if lead is not None and _rss_gap(lead) < rss_dmin(lead.v_ego, lead.v_lead, self.p):
             self._last = panic
             return GateOut(panic, "hold", "rss")
         if occupancy_hit(occ_xy, pose_xyyaw, v_ego, self.p, occ_cell_m):
@@ -226,7 +247,7 @@ class CommandGate:
         )
         # Compare the published command with the request, so the accel bound counts too.
         clipped = abs(out.steer - cmd.steer) > 1e-6 or abs(out.accel - cmd.accel) > 1e-6
-        if lead is not None and lead.dx < rss_dmin(
+        if lead is not None and _rss_gap(lead) < rss_dmin(
             max(0.0, lead.v_ego + out.accel * dt), lead.v_lead, self.p
         ):
             self._last = panic

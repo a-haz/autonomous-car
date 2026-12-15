@@ -1756,6 +1756,18 @@ Staffing assumption: one implementer. The fourteen numbers below are milestones,
   | Control | 2 | 0.0000 m | 1 (0) | did not stop | 5.0000 m/s^3 | fail, 186 contact ticks |
 
   The lattice planner, `tools/metrics`, `g4-nightly` and the real ROS inject services have not landed.
+- Status (Dec 15, 2026): the command gate's RSS distance is now bumper to bumper. `select_lead` gives each lead a gap from the ego front bumper to the lead's rear edge (`bumper_gap` in `autocar_command_gate/gate.py`), using the object's length from `TrackedObject.dimensions.x` and the ego offset `GateParams.ego_front_m` = 2.70 m (the L x track chassis rectangle, so base_link to front bumper is L). That one parameter is where the offset lives. RSS compares that gap with `rss_dmin`, and the 1.5 s lead corridor now also starts at the front bumper. The RSS and comfort hold parameters are unchanged. The fix alone is not enough. With the same scenario, catalog and pass rule, seeds 0 and 2 now pass. Seed 1 still touches the actor: its center only enters the corridor (by lateral offset) when the bumper gap is already 0.562 m against an RSS minimum of 4.755 m, and although the gate holds and the gap along the heading stays positive (0.012 m at its smallest), the merging car is 6.1 degrees off the lane heading and its rear corner touches the ego footprint. Selecting leads by footprint rather than by center, as the lead selector above describes, is still open. The gate's hard hold is a step to 6 m/s^2 braking, so peak jerk is about 180 m/s^3 on every seed; the pass rule allows it. With the planner and the gate both ignoring the actor, the run still collides on every seed.
+
+  | Run | Seed | Min gap | Gate holds (RSS) | Time to stop | Peak jerk | Result |
+  |---|---|---|---|---|---|---|
+  | Brain A | 0 | 0.0726 m | 98 (97) | 4.82 s | 181.1805 m/s^3 | pass |
+  | Brain A | 1 | 0.0000 m | 124 (123) | 4.88 s | 180.3157 m/s^3 | fail, 13 contact ticks |
+  | Brain A | 2 | 1.1482 m | 83 (82) | 4.26 s | 181.8007 m/s^3 | pass |
+  | Control | 0 | 0.0000 m | 1 (0) | did not stop | 5.0000 m/s^3 | fail, 187 contact ticks |
+  | Control | 1 | 0.0000 m | 1 (0) | did not stop | 5.0000 m/s^3 | fail, 183 contact ticks |
+  | Control | 2 | 0.0000 m | 1 (0) | did not stop | 5.0000 m/s^3 | fail, 186 contact ticks |
+
+  Time to stop is from the actor appearing to the car's speed falling under 0.05 m/s.
 
 ### PR-09a: Autoware converter only
 
