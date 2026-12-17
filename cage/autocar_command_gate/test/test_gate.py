@@ -1,6 +1,8 @@
 """PR-02 gate tests. No ROS."""
 from __future__ import annotations
 
+import math
+
 import numpy as np
 
 from autocar_command_gate.gate import (
@@ -213,3 +215,78 @@ def test_rss_holds_on_bumper_gap_not_center_distance() -> None:
     out = gate.tick(0.0, _healthy_cmd(0.0, accel=0.0), "RUNNING", lead, np.zeros((0, 2), np.float32),
                     (0.0, 0.0, 0.0), 5.0, False)
     assert out.verdict == "hold" and out.reason == "rss"
+
+
+def test_footprint_in_corridor_hand_cases() -> None:
+    from autocar_command_gate.gate import footprint_in_corridor
+    p = GateParams()
+    half = 0.5 * p.track_m + p.r_inflate  # 0.5 * 1.55 + 0.30 = 1.075 m
+    assert abs(half - 1.075) < 1e-12
+    L, W = 4.5, 1.8
+    # Aligned, center 1.5 m to the side (outside 1.075), near side at 1.5 - 0.9 = 0.6 m: inside.
+    assert footprint_in_corridor(1.5, 0.0, L, W, p)
+    assert not footprint_in_corridor(1.5, 0.0, 0.0, 0.0, p)  # its center alone is outside
+    # Rotated 5 deg nose away, center at 2.11767 m: across-heading reach is
+    # 2.25 sin 5 + 0.9 cos 5 = 0.19610 + 0.89657 = 1.09267 m, so the near (rear) corner
+    # sits at 1.02500 m, inside; the front near corner at 2.11767 - 0.89657 + 0.19610
+    # = 1.41720 m and the whole near side unrotated (2.11767 - 0.9 = 1.21767 m) are outside.
+    dy = 2.11767
+    assert footprint_in_corridor(dy, math.radians(5.0), L, W, p)
+    assert footprint_in_corridor(-dy, math.radians(-5.0), L, W, p)  # mirror image on the right
+    assert not footprint_in_corridor(dy, 0.0, L, W, p)
+    # Fully in the next lane (3.5 m over), near side at 3.5 - 0.9 = 2.6 m: not inside.
+    assert not footprint_in_corridor(3.5, 0.0, L, W, p)
+    assert not footprint_in_corridor(-3.5, 0.0, L, W, p)
+
+
+def test_select_lead_takes_footprint_not_center() -> None:
+    p = GateParams()
+    objs = [(1, 10.0, 1.5)]  # 4.5 x 1.8 car, center 1.5 m to the left, aligned
+    assert select_lead(objs, (0.0, 0.0, 0.0), 8.0, p, [3.0], [4.5]) is None  # no width: center test
+    lead = select_lead(objs, (0.0, 0.0, 0.0), 8.0, p, [3.0], [4.5], [1.8], [0.0])
+    assert lead is not None and abs(lead.gap - 5.05) < 1e-12
+    assert select_lead([(1, 10.0, 3.5)], (0.0, 0.0, 0.0), 8.0, p, [3.0], [4.5], [1.8], [0.0]) is None
+
+
+def _arc_right(R: float, length: float, step: float) -> np.ndarray:
+    """Clockwise arc from the origin heading +x, center (0, -R), sampled every step metres."""
+    s = np.arange(0.0, length + 1e-9, step)
+    return np.stack([R * np.sin(s / R), -R * (1.0 - np.cos(s / R))], axis=1)
+
+
+def test_path_lateral_hand_cases() -> None:
+    from autocar_command_gate.gate import path_lateral
+    straight = np.array([[0.0, 0.0], [20.0, 0.0]])
+    lat, yaw = path_lateral(straight, 10.0, 1.5)
+    assert abs(lat - 1.5) < 1e-12 and yaw == 0.0
+    assert abs(path_lateral(straight, 10.0, -1.5)[0] + 1.5) < 1e-12
+    assert abs(path_lateral(straight, 25.0, 2.0)[0] - 2.0) < 1e-12  # past the end: last segment extended
+    # Figure-8 arc, R = 34.1 m, turning right. 12 m along it: theta = 12 / 34.1 = 0.351906 rad,
+    # cos = 0.938717, sin = 0.344690; path point (11.7539, -2.0898), left normal (0.344690, 0.938717).
+    R, s, off = 34.1, 12.0, 3.5
+    th = s / R
+    px, py = R * math.sin(th), -R * (1.0 - math.cos(th))
+    ox, oy = px + off * math.sin(th), py + off * math.cos(th)  # 3.5 m left of the path: the next lane
+    lat, yaw = path_lateral(_arc_right(R, 30.0, 0.25), ox, oy)
+    assert abs(lat - 3.5) < 1e-3 and abs(yaw + th) < 0.25 / R  # chord sag 0.25^2 / (8 R) = 0.0002 m
+
+
+def test_path_corridor_rejects_next_lane_on_a_curve() -> None:
+    from autocar_command_gate.gate import footprint_in_corridor
+    p = GateParams()
+    R, s, off = 34.1, 12.0, 3.5
+    th = s / R
+    ox = R * math.sin(th) + off * math.sin(th)
+    oy = -R * (1.0 - math.cos(th)) + off * math.cos(th)
+    # In the straight strip along ego heading the next-lane car sits at dy = -2.0898 + 3.2855
+    # = 1.1957 m, yawed -20.16 deg; its reach 2.25 sin + 0.9 cos = 0.7756 + 0.8448 = 1.6204 m
+    # crosses the 1.075 m bound, so the strip takes it as a lead (the Dec 16 false lead).
+    assert abs(oy - 1.1957) < 1e-3
+    assert footprint_in_corridor(oy, -th, 4.5, 1.8, p)
+    assert select_lead([(1, ox, oy)], (0.0, 0.0, 0.0), 8.0, p, [3.0], [4.5], [1.8], [-th]) is not None
+    # Following the path it is 3.5 m over and aligned: near side 2.6 m, not a lead.
+    path = _arc_right(R, 30.0, 0.25)
+    assert select_lead([(1, ox, oy)], (0.0, 0.0, 0.0), 8.0, p, [3.0], [4.5], [1.8], [-th], path) is None
+    # A car straddling the path 1.5 m left of it, aligned with it, is still a lead.
+    ix, iy = R * math.sin(th) + 1.5 * math.sin(th), -R * (1.0 - math.cos(th)) + 1.5 * math.cos(th)
+    assert select_lead([(1, ix, iy)], (0.0, 0.0, 0.0), 8.0, p, [3.0], [4.5], [1.8], [-th], path) is not None

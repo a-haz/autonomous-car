@@ -56,6 +56,53 @@ def bumper_gap(dx_center: float, lead_length_m: float, p: GateParams) -> float:
     return dx_center - (p.ego_front_m + 0.5 * lead_length_m)
 
 
+def footprint_in_corridor(dy_center: float, rel_yaw: float, length_m: float, width_m: float,
+                          p: GateParams) -> bool:
+    """True if any part of an object's footprint is inside the corridor's lateral bound.
+
+    dy_center is the object's center offset across ego heading and rel_yaw its yaw
+    relative to ego heading. The rectangle's half extent across ego heading is
+    0.5 * length * |sin(rel_yaw)| + 0.5 * width * |cos(rel_yaw)|; the corridor's
+    half width is 0.5 * track_m + r_inflate. A point (length = width = 0) is
+    inside when its center is.
+    """
+    half = 0.5 * p.track_m + p.r_inflate
+    reach = 0.5 * length_m * abs(math.sin(rel_yaw)) + 0.5 * width_m * abs(math.cos(rel_yaw))
+    return abs(dy_center) - reach <= half
+
+
+def path_lateral(path_xy: NDArray[np.float64], ox: float, oy: float) -> tuple[float, float]:
+    """Signed lateral offset (left positive) of a point from a planned path, and the path yaw there.
+
+    path_xy is the planned path in the map frame, in driving order. The nearest
+    segment wins; the first segment extends backwards and the last forwards, so
+    a point beside the path just past either end still gets a lateral offset.
+    On an arc the polyline bends with the road, so the offset is the distance
+    across the lane, not across the ego heading.
+    """
+    pts = np.asarray(path_xy, dtype=np.float64)
+    n = len(pts) - 1
+    best: tuple[float, float, float] | None = None
+    for i in range(n):
+        ax, ay = pts[i]
+        sx, sy = pts[i + 1] - pts[i]
+        seg2 = sx * sx + sy * sy
+        if seg2 < 1e-12:
+            continue
+        u = ((ox - ax) * sx + (oy - ay) * sy) / seg2
+        lo = -math.inf if i == 0 else 0.0
+        hi = math.inf if i == n - 1 else 1.0
+        u = min(hi, max(lo, u))
+        px, py = ax + u * sx, ay + u * sy
+        d2 = (ox - px) ** 2 + (oy - py) ** 2
+        if best is None or d2 < best[0]:
+            seg = math.sqrt(seg2)
+            best = (d2, (sx * (oy - ay) - sy * (ox - ax)) / seg, math.atan2(sy, sx))
+    if best is None:
+        raise ValueError("path needs two distinct points")
+    return best[1], best[2]
+
+
 def _rss_gap(lead: Lead) -> float:
     return lead.dx if lead.gap is None else lead.gap
 
@@ -124,15 +171,23 @@ def select_lead(
     p: GateParams,
     v_leads: list[float] | None = None,
     lengths: list[float] | None = None,
+    widths: list[float] | None = None,
+    yaws: list[float] | None = None,
+    path_xy: NDArray[np.float64] | None = None,
 ) -> Lead | None:
     """Closest CLASS_CAR/TRUCK/PED/CYCLIST in the 1.5 s corridor ahead of the front bumper.
 
     Distances along heading are bumper to bumper; the returned Lead carries the bumper-to-bumper gap (bumper_gap) with the
-    object's length from ``lengths`` (0, a point, when not given).
+    object's length from ``lengths`` (0, a point, when not given). An object is in
+    the corridor once any part of its footprint is (footprint_in_corridor, with
+    ``widths`` and map-frame ``yaws``; width 0 and yaw along ego heading when not given).
+    With ``path_xy`` (the active brain's planned path, map frame) the corridor follows
+    that path: the lateral offset and relative yaw come from path_lateral, so a car
+    in the next lane on a curve stays outside. Without it the corridor is the
+    straight strip along ego heading.
     """
     x, y, yaw = pose_xyyaw
     c, s = np.cos(yaw), np.sin(yaw)
-    half = 0.5 * p.track_m + p.r_inflate
     horizon = max(v_ego, 0.1) * p.horizon_s
     best: Lead | None = None
     best_dx = 1e9
@@ -144,7 +199,14 @@ def select_lead(
         length = 0.0 if lengths is None else float(lengths[i])
         gap = bumper_gap(dx, length, p)
         # The corridor runs horizon metres ahead of the front bumper, like the RSS gap.
-        if dx < 0.0 or gap > horizon or abs(dy) > half:
+        width = 0.0 if widths is None else float(widths[i])
+        obj_yaw = yaw if yaws is None else float(yaws[i])
+        if path_xy is None:
+            lat, rel_yaw = dy, obj_yaw - yaw
+        else:
+            lat, path_yaw = path_lateral(path_xy, ox, oy)
+            rel_yaw = obj_yaw - path_yaw
+        if dx < 0.0 or gap > horizon or not footprint_in_corridor(lat, rel_yaw, length, width, p):
             continue
         if gap < best_dx:
             best_dx = gap

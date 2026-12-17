@@ -22,8 +22,10 @@ Pass rule, written before measuring:
 - Control: the same run with the planner and the gate both ignoring the
   actor (it is left out of what they see) fails, with collisions >= 1.
 Measured: on Dec 14 Brain A collided on all three seeds (gate RSS on the
-center distance). With the bumper to bumper gap (Dec 15) seeds 0 and 2 pass
-and seed 1 is strict xfail (see BRAIN_A_XFAIL); the pass rule was not changed.
+center distance). With the bumper to bumper gap (Dec 15) seeds 0 and 2
+passed and seed 1 touched the merging car. With the lead picked up by its
+footprint in a corridor that follows the planned path (Dec 17) all three
+pass; the pass rule was not changed.
 Reported, not barred: min gap between footprints, gate holds and RSS holds,
 time from the actor appearing to the car stopping (v < 0.05), peak jerk.
 """
@@ -122,6 +124,7 @@ def run_cut_in(seed: int, *, ignore_actor: bool = False) -> dict:
     min_gap, t_min_gap = math.inf, None
     rss_holds = 0
     t_stop = None
+    t_pickup = None
     n_ticks = int(round((T_INJECT_S + T_RUN_S) / g1.DT_CTRL))
     for k in range(n_ticks):
         t = k * g1.DT_CTRL
@@ -147,7 +150,10 @@ def run_cut_in(seed: int, *, ignore_actor: bool = False) -> dict:
                 slams += 1
         lead = None
         if actor is not None and not ignore_actor:
-            lead = select_lead([(ci.CLASS_CAR, actor.x, actor.y)], pose.xyyaw(), st.v, gp, [act["v"]], [actor.l])
+            lead = select_lead([(ci.CLASS_CAR, actor.x, actor.y)], pose.xyyaw(), st.v, gp, [act["v"]], [actor.l],
+                               [actor.w], [actor.yaw], traj[:, 1:3])
+            if lead is not None and t_pickup is None:
+                t_pickup = t - act["t0"]
         pfx, pfy = pose.x + L_TWIN * math.cos(pose.theta), pose.y + L_TWIN * math.sin(pose.theta)
         e, th, vref, _ = closest_frenet((pfx, pfy, pose.theta), traj)
         raw = Cmd(t, ctrl.lateral(e, th, st.v), ctrl.longitudinal(st.v, vref, g1.DT_CTRL), False, k, "A")
@@ -170,7 +176,7 @@ def run_cut_in(seed: int, *, ignore_actor: bool = False) -> dict:
              "time_to_stop_s=" + ("none" if t_stop is None else f"{t_stop:.2f}")]
     sc = ci.score_cut_in(samples, path, brain="A", seed=seed, wheelbase_m=L_TWIN, start_idx=i0,
                          max_lat=g1.LAT_ERR_BAR_M, planner_slams=slams, notes=notes)
-    return {"sc": sc, "min_gap": min_gap, "t_min_gap": t_min_gap, "rss_holds": rss_holds, "t_stop": t_stop,
+    return {"sc": sc, "t_pickup": t_pickup, "min_gap": min_gap, "t_min_gap": t_min_gap, "rss_holds": rss_holds, "t_stop": t_stop,
             "v_actor": act["v"]}
 
 
@@ -180,7 +186,7 @@ def _line(tag: str, seed: int, r: dict) -> str:
             f"min_gap={r['min_gap']:.4f} m gate_holds={sc.gate_holds} rss_holds={r['rss_holds']} "
             f"time_to_stop={'none' if r['t_stop'] is None else format(r['t_stop'], '.2f')} s "
             f"planner_slams={sc.planner_slams} peak_jerk={sc.max_long_jerk:.4f} max_lat={sc.max_lat_err_m:.4f} "
-            f"v_actor={r['v_actor']:.3f}")
+            f"v_actor={r['v_actor']:.3f} lead_pickup={'none' if r['t_pickup'] is None else format(r['t_pickup'], '.2f')} s")
 
 
 def test_cut_in_spec_and_merge():
@@ -196,17 +202,7 @@ def test_cut_in_spec_and_merge():
     assert not ci.plan_slams([5.0, 5.0], [0.0, 0.1], 5.0, 3.0)
 
 
-BRAIN_A_XFAIL = {
-    1: "the merging actor's center enters the corridor at 3.18 s with a bumper gap of 0.562 m against an RSS "
-       "dmin of 4.755 m at 5.122 m/s; the gate holds from there and the gap along heading bottoms out at 0.012 m, "
-       "but the actor is 6.1 deg off the lane heading and its rear corner touches the ego footprint: 13 contact "
-       "ticks from 3.82 to 4.06 s after it appears",
-}
-
-
-@pytest.mark.parametrize("seed", [
-    pytest.param(s, marks=pytest.mark.xfail(strict=True, reason=BRAIN_A_XFAIL[s])) if s in BRAIN_A_XFAIL else s
-    for s in ci.spec_from_catalog(CATALOG).seeds])
+@pytest.mark.parametrize("seed", ci.spec_from_catalog(CATALOG).seeds)
 def test_cut_in_brain_a(seed):
     r = run_cut_in(seed)
     sc = r["sc"]
@@ -224,3 +220,14 @@ def test_cut_in_control_ignoring_actor_fails(seed):
     print(_line("control (planner and gate ignore the actor)", seed, r))
     assert sc.collisions >= 1
     assert not sc.passed
+
+
+@pytest.mark.parametrize("seed", ci.spec_from_catalog(CATALOG).seeds)
+def test_cut_in_actor_kept_in_next_lane_is_never_a_lead(seed, monkeypatch):
+    """False-lead check: the same run with the actor never merging (it stays lane_offset to the left)."""
+    monkeypatch.setattr(ci, "lateral_offset", lambda t, off: off)
+    r = run_cut_in(seed)
+    sc = r["sc"]
+    print(_line("next lane (actor never merges)", seed, r))
+    assert r["t_pickup"] is None and r["rss_holds"] == 0
+    assert sc.collisions == 0

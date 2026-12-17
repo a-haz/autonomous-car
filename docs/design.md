@@ -1768,6 +1768,18 @@ Staffing assumption: one implementer. The fourteen numbers below are milestones,
   | Control | 2 | 0.0000 m | 1 (0) | did not stop | 5.0000 m/s^3 | fail, 186 contact ticks |
 
   Time to stop is from the actor appearing to the car's speed falling under 0.05 m/s.
+- Status (Dec 17, 2026): the gate now picks a lead by its footprint, in a corridor that follows the planned path. `footprint_in_corridor` (next to `bumper_gap` in `autocar_command_gate/gate.py`) counts an object as in the corridor once any part of its rectangle (length, width and yaw from `TrackedObject.dimensions` and pose) is inside the corridor's lateral bound, 0.5 x track + r_inflate. `path_lateral` measures that offset, and the object's yaw, against the active brain's planned path (`/brains/<brain>/trajectory` in `gate_node`) instead of a straight strip along the car's heading. A footprint test against the straight strip alone was tried first and made a car that stays in the next lane on the 34.1 m figure-8 arc a lead (seed 2, 2 RSS holds), because the strip cuts across the next lane on a curve. Of the two guards, following the planned path was chosen over only testing objects whose lane offset is closing, because it uses geometry the gate already gets and does not depend on how fast an object moves sideways. Without a path the gate keeps the straight strip. The bumper-to-bumper gap, the RSS parameters, the comfort hold, the scenario, the catalog and the pass rule are unchanged. All three cut_in seeds now pass. A car that stays in the next lane is never a lead and causes no RSS hold on any seed. The gate's hard hold still steps to 6 m/s^2 braking, so peak jerk is about 190 m/s^3; the pass rule allows it.
+
+  | Run | Seed | Min gap | Gate holds (RSS) | Time to stop | Peak jerk | Result | Lead pickup (28f1128) |
+  |---|---|---|---|---|---|---|---|
+  | Brain A | 0 | 2.4251 m | 42 (41) | did not stop | 189.4610 m/s^3 | pass | 1.86 s (3.12 s) |
+  | Brain A | 1 | 2.3853 m | 45 (44) | did not stop | 191.3982 m/s^3 | pass | 1.86 s (3.18 s) |
+  | Brain A | 2 | 2.8526 m | 30 (29) | did not stop | 187.0044 m/s^3 | pass | 1.88 s (2.54 s) |
+  | Control | 0 | 0.0000 m | 1 (0) | did not stop | 5.0000 m/s^3 | fail, 187 contact ticks | none |
+  | Control | 1 | 0.0000 m | 1 (0) | did not stop | 5.0000 m/s^3 | fail, 183 contact ticks | none |
+  | Control | 2 | 0.0000 m | 1 (0) | did not stop | 5.0000 m/s^3 | fail, 186 contact ticks | none |
+
+  Next-lane check (the same run with the actor never leaving the next lane): seeds 0, 1 and 2 all have no lead, 0 RSS holds, 0 collisions, and min gaps of 1.6373, 1.6822 and 1.8192 m. The one gate hold in these and the control runs is the hold at the start before the car moves. Lead pickup is the time from the actor appearing.
 
 ### PR-09a: Autoware converter only
 
