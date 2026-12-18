@@ -90,3 +90,27 @@ def test_planner_cannot_tell_gt_from_hand_built() -> None:
     a = CenterlinePlanner(LINE, 1, V, closed=False).step((0.0, 0.0, 0.0), gt, {})
     b = CenterlinePlanner(LINE, 1, V, closed=False).step((0.0, 0.0, 0.0), hand, {})
     assert np.array_equal(a, b)
+
+
+def test_stop_line_ramp_flares_smoothly_to_zero() -> None:
+    from autocar_plan.simple_planner import A_STOP, STOP_FLARE_S, STOP_MARGIN_M, StopLine
+    stop_at = 10.0
+    traj = plan(LINE, V, np.zeros((0, 2)), False, stop_at_m=stop_at)
+    s_q = np.arange(N) * DT * V
+    rem = np.maximum(0.0, stop_at - s_q)
+    expected = np.minimum(V, np.minimum(np.sqrt(2.0 * A_STOP * rem), rem / STOP_FLARE_S))
+    assert np.allclose(traj[:, 4], expected)
+    assert np.all(np.diff(traj[:, 4]) <= 1e-12)
+    assert np.all(traj[s_q >= stop_at, 4] == 0.0)
+    # CenterlinePlanner with stop_lines only ramps for RED on its own lanelet.
+    sl = [StopLine(11, 12.0, 12.0, 0.0)]
+    pl = CenterlinePlanner(LINE, 11, V, closed=False, stop_lines=sl)
+    empty = to_tracked(0, [])
+    green = {"lights": [{"lanelet_id": 11, "light_state": LIGHT_GREEN}]}
+    other_red = {"lights": [{"lanelet_id": 12, "light_state": LIGHT_RED}]}
+    own_red = {"lights": [{"lanelet_id": 11, "light_state": LIGHT_RED}]}
+    assert np.all(pl.step((0.0, 0.0, 0.0), empty, green)[:, 4] == V)
+    assert np.all(pl.step((0.0, 0.0, 0.0), empty, other_red)[:, 4] == V)
+    r_traj = pl.step((0.0, 0.0, 0.0), empty, own_red)
+    assert np.all(r_traj[s_q >= 12.0 - STOP_MARGIN_M, 4] == 0.0)
+    assert r_traj[0, 4] > 0.0

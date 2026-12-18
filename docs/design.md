@@ -1780,6 +1780,13 @@ Staffing assumption: one implementer. The fourteen numbers below are milestones,
   | Control | 2 | 0.0000 m | 1 (0) | did not stop | 5.0000 m/s^3 | fail, 186 contact ticks | none |
 
   Next-lane check (the same run with the actor never leaving the next lane): seeds 0, 1 and 2 all have no lead, 0 RSS holds, 0 collisions, and min gaps of 1.6373, 1.6822 and 1.8192 m. The one gate hold in these and the control runs is the hold at the start before the car moves. Lead pickup is the time from the actor appearing.
+- Status (Dec 18, 2026): the red_light stopping ramp in `autocar_plan/simple_planner.py` now combines `A_STOP = 2.0 m/s^2` (two-thirds of the gate's 3.0 m/s^2 comfort hold) with a linear approach flare (`rem / STOP_FLARE_S`, `STOP_FLARE_S = 2.5 s`) and `STOP_MARGIN_M = 1.0 m`. Without stop lines, or when the light is green, the planner behaves identically to before. With the flare, the car brakes earlier and settles into standstill with realized deceleration below 0.10 m/s^2 on all three seeds, so the twin's standstill velocity clamp stays inside the gate's 5.0 m/s^3 jerk limit without touching `StanleyPID`, `GateParams`, `BicycleBackend`, or `catalog.yaml`. All three red_light catalog seeds now pass and `RAMP_XFAIL` is removed. Negative (1 violation, fails), decoy (0 violations, min speed 5.1120 m/s), and green-stop-line G1 checks all pass.
+
+  | Seed | Stop gap | Violations | Peak decel | Max jerk | Collisions | Max lat | Crossed after GREEN | Result |
+  |---|---|---|---|---|---|---|---|---|
+  | 0 | 0.9041 m | 0 | -2.164 m/s^2 | 5.0000 m/s^3 | 0 | 0.1754 m | 1.18 s | pass |
+  | 1 | 1.1892 m | 0 | -2.151 m/s^2 | 5.0000 m/s^3 | 0 | 0.3000 m | 1.24 s | pass |
+  | 2 | 1.1120 m | 0 | -2.254 m/s^2 | 5.0000 m/s^3 | 0 | 0.3000 m | 1.26 s | pass |
 
 ### PR-09a: Autoware converter only
 

@@ -11,9 +11,11 @@ Stop lines (PR-08 red_light): optional. A CenterlinePlanner built without
 stop lines behaves exactly as before (red on its own lanelet zeroes v). Built
 with stop lines, a red light on its own lanelet (bound by lanelet_id through
 /map/lights, never the nearest bulb) only matters for a stop line of that
-lanelet ahead within the plan: v is capped by a constant-deceleration ramp,
-sqrt(2 A_STOP d), to zero STOP_MARGIN_M before the line, and the cap goes
-away when the light is no longer red. The gate still owns the jerk clamp.
+lanelet ahead within the plan: v is capped by min(sqrt(2 A_STOP d), d / STOP_FLARE_S)
+to zero STOP_MARGIN_M before the line, and the cap goes away when the light
+is no longer red. The linear flare eases the approach into standstill so the
+controller settles gently without tripping the standstill velocity-clamp jerk;
+the gate still owns the jerk clamp.
 """
 from __future__ import annotations
 
@@ -39,10 +41,13 @@ V_STATIC = 0.2
 CLASS_TRAFFIC_LIGHT = 5
 CLASS_STATIC = 6
 LIGHT_RED = 1
-# Planner comfort stop for a red stop line: half the gate's comfort hold
-# deceleration (a_hold = 3.0 m/s^2), aiming the front axle 2.0 m short of the line.
-A_STOP = 1.5
-STOP_MARGIN_M = 2.0
+# Planner comfort stop for a red stop line: A_STOP is two-thirds of the gate's
+# comfort hold (a_hold = 3.0 m/s^2); STOP_FLARE_S is the linear flare time
+# constant near standstill (1 / 2.5 = 0.4 s^-1) so deceleration tapers off
+# before v hits 0; STOP_MARGIN_M aims the front axle 1.0 m short of the line.
+A_STOP = 2.0
+STOP_MARGIN_M = 1.0
+STOP_FLARE_S = 2.5
 
 
 class StopLine(NamedTuple):
@@ -115,8 +120,8 @@ def plan(centerline_xy: NDArray[np.float64], v_cruise: float, static_pts: NDArra
     """Resample the lane ahead at v_cruise; zero v if red or a static object is in the corridor.
 
     The geometry is kept when stopping so the controller still has a heading.
-    stop_at_m (arc length from the first point) caps v by the A_STOP ramp to
-    zero there; it is only passed for a red stop line.
+    stop_at_m (arc length from the first point) caps v by the A_STOP / flare
+    ramp to zero there; it is only passed for a red stop line.
     """
     traj = resample_centerline(centerline_xy, v_cruise)
     if light_red or static_in_path(traj, static_pts, half_w):
@@ -124,7 +129,9 @@ def plan(centerline_xy: NDArray[np.float64], v_cruise: float, static_pts: NDArra
     elif stop_at_m is not None:
         total = float(_arc(centerline_xy)[-1])
         s_q = np.clip(v_cruise * np.arange(N) * DT, 0.0, total)
-        traj[:, 4] = np.minimum(traj[:, 4], np.sqrt(2.0 * A_STOP * np.maximum(0.0, stop_at_m - s_q)))
+        rem = np.maximum(0.0, stop_at_m - s_q)
+        v_ramp = np.minimum(np.sqrt(2.0 * A_STOP * rem), rem / STOP_FLARE_S)
+        traj[:, 4] = np.minimum(traj[:, 4], v_ramp)
     return traj
 
 

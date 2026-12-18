@@ -14,8 +14,7 @@ Pass rule, written before measuring:
 - Synthetic trace: red_light_violations counts exactly the line crossings
   (line_d < 0 to >= 0) while RED; stopping short and crossing on GREEN do
   not count.
-- Brain A, each catalog seed (seeds 0 and 1 are strict xfail after
-  measuring, see RAMP_XFAIL; the ramp is not finished): 0 violations; the car stops (v < 0.05 m/s)
+- Brain A, each catalog seed: 0 violations; the car stops (v < 0.05 m/s)
   while RED with the front axle before the line (gap > 0); 0 collisions;
   max longitudinal jerk <= GateParams().jerk_max + JERK_FD_TOL (1e-6);
   GREEN comes and the car then crosses the line and completes the lap;
@@ -170,16 +169,7 @@ def test_red_light_violations_synthetic_trace():
     assert sc(twice) == 2
 
 
-RAMP_XFAIL = {
-    0: "ramp too short: A_STOP 1.5 m/s^2 needs about 10.3 m from 5 m/s with the 2 m margin, the catalog "
-       "t_to_line_s 2.0 gives about 10 m, and the car crosses on RED (1 violation)",
-    1: "stops 0.20 m short of the line but the twin's v clamp at standstill gives max jerk 5.0205 > 5.000001",
-}
-
-
-@pytest.mark.parametrize("seed", [
-    pytest.param(s, marks=pytest.mark.xfail(strict=True, reason=RAMP_XFAIL[s])) if s in RAMP_XFAIL else s
-    for s in rl.spec_from_catalog(CATALOG).seeds])
+@pytest.mark.parametrize("seed", rl.spec_from_catalog(CATALOG).seeds)
 def test_red_light_brain_a_passes(seed):
     r = run_red_light(seed)
     sc, smp, inj = r["sc"], r["samples"], r["inj"]
