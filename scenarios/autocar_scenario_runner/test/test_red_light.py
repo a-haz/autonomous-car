@@ -42,6 +42,7 @@ from autocar_ctrl.stanley import StanleyPID
 from autocar_loc.gt_ins import GtInsStub, Localization
 from autocar_perc.source import Perception
 from autocar_perc_gt import stub as perc_gt
+from autocar_plan import make_planner
 from autocar_plan.simple_planner import CenterlinePlanner, StopLine, closest_frenet, load_stop_lines
 from autocar_scenario_runner import red_light as rl
 from autocar_scenario_runner.score import INJECTORS_NOTE, Sample, score_run
@@ -64,7 +65,7 @@ def _health() -> Health:
                   e_stop=False, collision=False, second_miss=False, cmd_age_s=0.0)
 
 
-def run_red_light(seed: int, *, ignore_lights: bool = False, decoy: bool = False) -> dict:
+def run_red_light(seed: int, *, ignore_lights: bool = False, decoy: bool = False, planner_mode: str = "centerline") -> dict:
     spec = rl.spec_from_catalog(CATALOG)
     line = STOP_LINES[0]
     lane = g1._lane()
@@ -89,7 +90,7 @@ def run_red_light(seed: int, *, ignore_lights: bool = False, decoy: bool = False
         table.set(2, rl.LIGHT_RED)
     else:
         inj = rl.RedLightInjector(table, line.lanelet_id, spec.t_to_line_s)
-    planner = CenterlinePlanner(lane, g1.LANELET_ID, g1.V_CRUISE, stop_lines=lines)
+    planner = make_planner(planner_mode, lane, g1.LANELET_ID, g1.V_CRUISE, stop_lines=lines)
     ctrl = StanleyPID(L_TWIN)
     sup = Supervisor()
     assert sup.request_arm(Brain.A)

@@ -44,7 +44,8 @@ from autocar_ctrl.stanley import StanleyPID
 from autocar_loc.gt_ins import GtInsStub, Localization
 from autocar_perc.source import Perception
 from autocar_perc_gt import stub as perc_gt
-from autocar_plan.simple_planner import CenterlinePlanner, closest_frenet
+from autocar_plan import make_planner
+from autocar_plan.simple_planner import closest_frenet
 from autocar_scenario_runner import cut_in as ci
 from autocar_scenario_runner import red_light as rl
 from autocar_scenario_runner.score import Sample
@@ -80,7 +81,7 @@ def _poly_gap(a: np.ndarray, b: np.ndarray) -> float:
     return best
 
 
-def run_cut_in(seed: int, *, ignore_actor: bool = False) -> dict:
+def run_cut_in(seed: int, *, ignore_actor: bool = False, planner_mode: str = "centerline") -> dict:
     spec = ci.spec_from_catalog(CATALOG)
     lane = g1._lane()
     m = len(lane)
@@ -110,7 +111,7 @@ def run_cut_in(seed: int, *, ignore_actor: bool = False) -> dict:
         return x - lat * math.sin(yaw), y + lat * math.cos(yaw), yaw
 
     perc_seen = Perception("gt", lambda: road + ([actor] if actor is not None and not ignore_actor else []))
-    planner = CenterlinePlanner(lane, g1.LANELET_ID, g1.V_CRUISE)
+    planner = make_planner(planner_mode, lane, g1.LANELET_ID, g1.V_CRUISE)
     ctrl = StanleyPID(L_TWIN)
     sup = Supervisor()
     assert sup.request_arm(Brain.A)

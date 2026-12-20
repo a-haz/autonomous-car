@@ -33,6 +33,7 @@ import pytest
 from autocar_command_gate.gate import CommandGate, GateParams
 from autocar_ctrl.bicycle import L_TWIN
 from autocar_loc.gt_ins import Localization
+from autocar_plan import make_planner
 from autocar_scenario_runner.lost_loc import EXCURSION_BAR_M, score_lost_loc, spec_from_catalog
 from autocar_scenario_runner.score import INJECTORS_NOTE, Sample, load_catalog, score_run
 
@@ -70,7 +71,7 @@ def test_loc_lost_unheld_counts_synthetic_trace():
     assert INJECTORS_NOTE in sc.notes and "cut_in" in INJECTORS_NOTE and "loc" not in INJECTORS_NOTE
 
 
-def _run_scored(seed: int, monkeypatch, ignore_loc: bool = False):
+def run_lost_loc(seed: int, *, ignore_loc: bool = False, planner_mode: str = "centerline"):
     spec = spec_from_catalog(CATALOG)
     frac, off = g1.SEEDS[seed]
     ticks, verdicts = [], []
@@ -88,12 +89,20 @@ def _run_scored(seed: int, monkeypatch, ignore_loc: bool = False):
             verdicts.append(out.verdict)
             return out
 
-    monkeypatch.setattr(g2, "Localization", RecLoc)
-    monkeypatch.setattr(g2, "CommandGate", RecGate)
-    if ignore_loc:
-        real = g2._health
-        monkeypatch.setattr(g2, "_health", lambda loc_ok: real(True))
-    r = g2._run(frac, off, spec.duration_s)
+    orig_loc, orig_gate, orig_health, orig_planner = g2.Localization, g2.CommandGate, g2._health, g2.CenterlinePlanner
+    try:
+        g2.Localization = RecLoc
+        g2.CommandGate = RecGate
+        if ignore_loc:
+            g2._health = lambda loc_ok: orig_health(True)
+        if planner_mode != "centerline":
+            g2.CenterlinePlanner = lambda *a, **kw: make_planner(planner_mode, *a, **kw)
+        r = g2._run(frac, off, spec.duration_s)
+    finally:
+        g2.Localization = orig_loc
+        g2.CommandGate = orig_gate
+        g2._health = orig_health
+        g2.CenterlinePlanner = orig_planner
     states = r["rec"]["state"]
     assert len(ticks) == len(states) == len(verdicts)
     lane = g1._lane()
@@ -106,6 +115,10 @@ def _run_scored(seed: int, monkeypatch, ignore_loc: bool = False):
     sc = score_lost_loc(samples, [tuple(p) for p in lane], brain="A", seed=seed, wheelbase_m=L_TWIN,
                         t_inject_s=g2.T_DROP, start_idx=i0, max_lat=EXCURSION_BAR_M, max_jerk=MAX_JERK)
     return sc, r, samples
+
+
+def _run_scored(seed: int, monkeypatch=None, ignore_loc: bool = False, planner_mode: str = "centerline"):
+    return run_lost_loc(seed, ignore_loc=ignore_loc, planner_mode=planner_mode)
 
 
 def _line(tag, sc, r):
