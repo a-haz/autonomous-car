@@ -16,5 +16,5 @@ setup(
     maintainer_email="dev@aimanhazim.com",
     description="Catalog runner (PR-08).",
     license="MIT",
-    entry_points={"console_scripts": []},
+    entry_points={"console_scripts": ["inject_node = autocar_scenario_runner.inject_node:main"]},
 )
