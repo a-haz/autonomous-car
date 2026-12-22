@@ -16,5 +16,5 @@ setup(
     maintainer_email="dev@aimanhazim.com",
     description="Brain A planner (PR-05 / PR-08).",
     license="MIT",
-    entry_points={"console_scripts": []},
+    entry_points={"console_scripts": ["plan_node = autocar_plan.plan_node:main"]},
 )
