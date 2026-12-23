@@ -16,5 +16,5 @@ setup(
     maintainer_email="dev@aimanhazim.com",
     description="Shared Stanley/PID (PR-04).",
     license="MIT",
-    entry_points={"console_scripts": []},
+    entry_points={"console_scripts": ["stanley_pid_node = autocar_ctrl.stanley_pid_node:main"]},
 )
