@@ -29,7 +29,7 @@ from rclpy.node import Node
 from autocar_ctrl.bicycle import A_MAX, A_MIN, DELTA_MAX, L_TWIN
 from autocar_ctrl.stanley import StanleyPID
 from autocar_msgs.msg import Trajectory, VehicleCommand, VehicleState
-from autocar_plan.simple_planner import closest_frenet
+from autocar_ctrl.frenet import closest_frenet
 
 A_HOLD = 3.0  # D30 comfort hold
 STAMP_EPS_S = 1e-6

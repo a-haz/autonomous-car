@@ -9,7 +9,7 @@ import pytest
 
 from autocar_ctrl.bicycle import L_TWIN
 from autocar_ctrl.stanley import StanleyPID
-from autocar_plan.simple_planner import closest_frenet
+from autocar_ctrl.frenet import closest_frenet
 from tests.conftest import ros  # noqa: F401
 
 MOD = ("autocar_ctrl.stanley_pid_node", "StanleyPidNode")

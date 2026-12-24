@@ -28,6 +28,7 @@ import numpy as np
 from numpy.typing import NDArray
 
 from autocar_ctrl.bicycle import wrap
+from autocar_ctrl.frenet import closest_frenet
 
 N = 64
 DT = 0.1
@@ -133,36 +134,6 @@ def plan(centerline_xy: NDArray[np.float64], v_cruise: float, static_pts: NDArra
         v_ramp = np.minimum(np.sqrt(2.0 * A_STOP * rem), rem / STOP_FLARE_S)
         traj[:, 4] = np.minimum(traj[:, 4], v_ramp)
     return traj
-
-
-def closest_frenet(pose: tuple[float, float, float], traj: NDArray[np.float64]) -> tuple[float, float, float, float]:
-    """(e, theta_e, v_ref, path_yaw) from the closest trajectory segment.
-
-    e is positive when the path is to the LEFT of the pose (StanleyPID sign).
-    theta_e is path yaw minus vehicle yaw.
-    """
-    x, y, yaw = pose
-    i = int(np.argmin(np.hypot(traj[:, 1] - x, traj[:, 2] - y)))
-    best = None
-    for j in (i - 1, i):
-        if j < 0 or j + 1 >= len(traj):
-            continue
-        ax, ay, bx, by = traj[j, 1], traj[j, 2], traj[j + 1, 1], traj[j + 1, 2]
-        sx, sy = bx - ax, by - ay
-        seg2 = sx * sx + sy * sy
-        u = 0.0 if seg2 < 1e-12 else min(1.0, max(0.0, ((x - ax) * sx + (y - ay) * sy) / seg2))
-        px, py = ax + u * sx, ay + u * sy
-        d = math.hypot(x - px, y - py)
-        if best is None or d < best[0]:
-            tyaw = traj[j, 3] + u * wrap(traj[j + 1, 3] - traj[j, 3])
-            vref = traj[j, 4] + u * (traj[j + 1, 4] - traj[j, 4])
-            best = (d, px, py, wrap(tyaw), vref)
-    if best is None:
-        tx, ty, tyaw, vref = traj[i, 1], traj[i, 2], traj[i, 3], traj[i, 4]
-    else:
-        _, tx, ty, tyaw, vref = best
-    e = -math.sin(tyaw) * (tx - x) + math.cos(tyaw) * (ty - y)
-    return e, wrap(tyaw - yaw), float(vref), float(tyaw)
 
 
 class CenterlinePlanner:
