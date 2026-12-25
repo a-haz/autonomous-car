@@ -16,5 +16,5 @@ setup(
     maintainer_email="dev@aimanhazim.com",
     description="Brain B adapter, no Autoware fork (PR-09).",
     license="MIT",
-    entry_points={"console_scripts": []},
+    entry_points={"console_scripts": ["adapter_node = autocar_autoware_adapter.adapter_node:main"]},
 )
