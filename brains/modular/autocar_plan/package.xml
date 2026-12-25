@@ -4,7 +4,7 @@
   <name>autocar_plan</name>
   <version>0.1.0</version>
   <description>Brain A planner (PR-05 / PR-08).</description>
-  <maintainer email="dev@aimanhazim.com">Aiman Hazim</maintainer>
+  <maintainer email="277709120+a-haz@users.noreply.github.com">Aiman Hazim</maintainer>
   <license>MIT</license>
   <depend>rclpy</depend>
   <depend>autocar_msgs</depend>

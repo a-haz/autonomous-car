@@ -15,7 +15,7 @@ setup(
     install_requires=["setuptools"],
     zip_safe=True,
     maintainer="Aiman Hazim",
-    maintainer_email="dev@aimanhazim.com",
+    maintainer_email="277709120+a-haz@users.noreply.github.com",
     description="Launch graph for the autonomous-car cage.",
     license="MIT",
     tests_require=["pytest"],

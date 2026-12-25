@@ -13,7 +13,7 @@ setup(
     install_requires=["setuptools"],
     zip_safe=True,
     maintainer="Aiman Hazim",
-    maintainer_email="dev@aimanhazim.com",
+    maintainer_email="277709120+a-haz@users.noreply.github.com",
     description="MCU UART/CAN host bridge. Firmware is in-tree.",
     license="MIT",
     entry_points={"console_scripts": ["mcu_node = autocar_mcu_bridge.mcu_node:main"]},

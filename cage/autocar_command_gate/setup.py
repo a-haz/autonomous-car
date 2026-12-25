@@ -13,7 +13,7 @@ setup(
     install_requires=["setuptools"],
     zip_safe=True,
     maintainer="Aiman Hazim",
-    maintainer_email="dev@aimanhazim.com",
+    maintainer_email="277709120+a-haz@users.noreply.github.com",
     description="RSS + occupancy + jerk command gate (PR-02).",
     license="MIT",
     entry_points={"console_scripts": ["gate_node = autocar_command_gate.gate_node:main"]},
