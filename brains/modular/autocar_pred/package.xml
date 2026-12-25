@@ -4,7 +4,7 @@
   <name>autocar_pred</name>
   <version>0.1.0</version>
   <description>Prediction (later).</description>
-  <maintainer email="dev@aimanhazim.com">Aiman Hazim</maintainer>
+  <maintainer email="277709120+a-haz@users.noreply.github.com">Aiman Hazim</maintainer>
   <license>MIT</license>
   <depend>rclpy</depend>
   <depend>autocar_msgs</depend>

@@ -4,7 +4,7 @@
   <name>autocar_msgs</name>
   <version>0.1.0</version>
   <description>Frozen cage messages and specified companion types for the autonomous-car stack.</description>
-  <maintainer email="dev@aimanhazim.com">Aiman Hazim</maintainer>
+  <maintainer email="277709120+a-haz@users.noreply.github.com">Aiman Hazim</maintainer>
   <license>MIT</license>
 
   <buildtool_depend>ament_cmake</buildtool_depend>

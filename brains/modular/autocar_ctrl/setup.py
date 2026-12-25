@@ -13,7 +13,7 @@ setup(
     install_requires=["setuptools"],
     zip_safe=True,
     maintainer="Aiman Hazim",
-    maintainer_email="dev@aimanhazim.com",
+    maintainer_email="277709120+a-haz@users.noreply.github.com",
     description="Shared Stanley/PID (PR-04).",
     license="MIT",
     entry_points={"console_scripts": ["stanley_pid_node = autocar_ctrl.stanley_pid_node:main"]},
