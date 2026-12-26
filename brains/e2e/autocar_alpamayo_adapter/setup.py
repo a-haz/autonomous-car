@@ -16,5 +16,5 @@ setup(
     maintainer_email="277709120+a-haz@users.noreply.github.com",
     description="Brain C Alpamayo adapter (PR-10).",
     license="MIT",
-    entry_points={"console_scripts": []},
+    entry_points={"console_scripts": ["adapter_node = autocar_alpamayo_adapter.adapter_node:main"]},
 )
