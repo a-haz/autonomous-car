@@ -79,6 +79,7 @@ class Node:
         self.subs: dict[str, list] = {}
         self.sent: dict[str, list] = {}
         self.services: dict[str, object] = {}
+        self.clients: dict[str, list] = {}
         self.timers: list = []
         self.logs: list[tuple[str, str]] = []
         self.jump_callbacks: list = []
@@ -101,6 +102,10 @@ class Node:
 
     def create_service(self, _type: object, name: str, callback) -> None:
         self.services[name] = callback
+
+    def create_client(self, _type: object, name: str) -> types.SimpleNamespace:
+        calls = self.clients.setdefault(name, [])
+        return types.SimpleNamespace(service_is_ready=lambda: True, call_async=calls.append)
 
     def create_timer(self, _period: float, callback) -> None:
         self.timers.append(callback)
@@ -164,6 +169,7 @@ def _fake_modules() -> dict[str, types.ModuleType]:
         ("std_srvs", ("srv",)),
         ("geometry_msgs", ("msg",)),
         ("sensor_msgs", ("msg",)),
+        ("nav_msgs", ("msg",)),
     ):
         parent = types.ModuleType(pkg)
         modules[pkg] = parent

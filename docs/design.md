@@ -1678,6 +1678,7 @@ Staffing assumption: one implementer. The fourteen numbers below are milestones,
 - Files: `autocar_loc` API, `/localization/pose`, covariance `sqrt(P_xx+P_yy)`
 - Depends on: PR-05
 - What: Always-on loc node; G1 can still use GT pose backend.
+- Status (Dec 27, 2026): Added always-on ROS 2 `LocNode` (`brains/modular/autocar_loc/autocar_loc/loc_node.py`, console script `loc_node`) supporting `backend=ekf` (default, wrapping `EkfLoc` via `step_sensors` with the existing GNSS chi-square gate, suspect latch, `HealthMonitor`, and `/supervisor/hold` escalation) and `backend=gt` (wrapping `GtInsStub`), subscribing to `/sensors/imu`, `/sensors/gnss`, and `/vehicle/wheel_odom`, publishing 50 Hz `/localization/pose` and `/localization/odom` in `map`, and resetting filter and caches on backward clock jumps. NDT from `/sensors/lidar/points` is not wired in `LocNode` because `EkfLoc`'s scan callback expects a pre-decoded 2D `(N, 2)` array and `ndt_cells.csv` rather than raw `PointCloud2`. Host contract tests in `brains/modular/autocar_loc/test/test_loc_node.py` (7 passed; full suite 471 passed, 1 skipped, 8 xfailed).
 
 ### PR-06b: NDT-OMP meets budget (G2)
 

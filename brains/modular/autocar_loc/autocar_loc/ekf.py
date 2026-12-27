@@ -391,3 +391,55 @@ class EkfLoc:
         c[IX, IYAW] = c[IYAW, IX] = p[SX, STH]
         c[IY, IYAW] = c[IYAW, IY] = p[SY, STH]
         return c
+
+    def step_sensors(
+        self,
+        stamp_ns: int,
+        *,
+        gyro_z: float | None = None,
+        accel_x: float | None = None,
+        odom_v: float | None = None,
+        gnss_xy: tuple[float, float] | None = None,
+        init_yaw: float = 0.0,
+    ) -> PoseEstimate | None:
+        """Advance the filter from live ROS sensor inputs using the same EKF math and GNSS gate.
+
+        Returns None until the first finite GNSS fix initializes the state.
+        """
+        self.stamp_ns = stamp_ns
+        if self._prev_ns is None:
+            if gnss_xy is None:
+                return None
+            gx, gy = float(gnss_xy[0]), float(gnss_xy[1])
+            v0 = 0.0 if odom_v is None else float(odom_v)
+            self.s = np.array([gx, gy, _wrap(float(init_yaw)), v0, 0.0])
+            self.P = np.diag([SIGMA_GNSS_M**2, SIGMA_GNSS_M**2, SIGMA_THETA0**2, SIGMA_ODOM_V**2, SIGMA_BIAS0**2])
+            self._last_fix_ns = self._last_gnss_ns = self._prev_ns = stamp_ns
+            return PoseEstimate(stamp_ns, float(self.s[SX]), float(self.s[SY]), float(self.s[STH]),
+                                float(self.s[SV]), self.pose_cov(), float(self.P[SV, SV]),
+                                abs_fix_ns=self._last_fix_ns, abs_suspect=self.gnss_suspect)
+
+        dt = (stamp_ns - self._prev_ns) * 1e-9
+        if dt > 0.0:
+            r = 0.0 if gyro_z is None else float(gyro_z)
+            a = 0.0 if accel_x is None else float(accel_x)
+            f, g = jacobians(self.s, r, dt)
+            self.s = predict(self.s, r, a, dt)
+            q = g @ np.diag([SIGMA_GYRO**2, SIGMA_ACCEL**2]) @ g.T
+            q[SX, SX] += Q_POS * dt
+            q[SY, SY] += Q_POS * dt
+            q[SB, SB] += Q_BIAS * dt
+            self.P = f @ self.P @ f.T + q
+        if odom_v is not None:
+            h_v = np.zeros((1, NX))
+            h_v[0, SV] = 1.0
+            self._update(h_v, np.array([float(odom_v)]), np.array([[SIGMA_ODOM_V**2]]))
+        if gnss_xy is not None:
+            self._last_gnss_ns = stamp_ns
+            fix = np.array([float(gnss_xy[0]), float(gnss_xy[1])])
+            if self._gnss_update(fix, stamp_ns):
+                self._last_fix_ns = stamp_ns
+        self._prev_ns = stamp_ns
+        return PoseEstimate(stamp_ns, float(self.s[SX]), float(self.s[SY]), float(self.s[STH]),
+                            float(self.s[SV]), self.pose_cov(), float(self.P[SV, SV]),
+                            abs_fix_ns=self._last_fix_ns, abs_suspect=self.gnss_suspect)

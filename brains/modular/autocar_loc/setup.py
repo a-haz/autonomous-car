@@ -16,5 +16,5 @@ setup(
     maintainer_email="277709120+a-haz@users.noreply.github.com",
     description="Shared localization (PR-06).",
     license="MIT",
-    entry_points={"console_scripts": []},
+    entry_points={"console_scripts": ["loc_node = autocar_loc.loc_node:main"]},
 )
