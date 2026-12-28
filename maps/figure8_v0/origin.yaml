@@ -1,0 +1,5 @@
+# Synthetic geodetic origin for the synthetic figure8_v0 track.
+# Not tied to any real-world personal or operational site.
+lat_deg: 35.0
+lon_deg: 135.0
+alt_m: 0.0

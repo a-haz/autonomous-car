@@ -176,6 +176,43 @@ def _gnss_to_xy(lat_deg: float, lon_deg: float, origin_lat_deg: float, origin_lo
     return (x, y)
 
 
+def _xy_to_gnss(x_m: float, y_m: float, origin_lat_deg: float, origin_lon_deg: float) -> tuple[float, float]:
+    lat_deg = origin_lat_deg + math.degrees(y_m / EARTH_RADIUS_M)
+    cos_lat = math.cos(math.radians(origin_lat_deg))
+    if abs(cos_lat) < 1e-12:
+        raise ValueError(f"origin_lat_deg too close to pole: {origin_lat_deg}")
+    lon_deg = origin_lon_deg + math.degrees(x_m / (EARTH_RADIUS_M * cos_lat))
+    return (lat_deg, lon_deg)
+
+
+def _parse_origin_param(lat_raw: object, lon_raw: object) -> tuple[bool, float, float]:
+    def _is_unset(v: object) -> bool:
+        if v is None:
+            return True
+        if isinstance(v, bool):
+            raise ValueError(f"origin parameter must be numeric, not bool: {v!r}")
+        if isinstance(v, (int, float)):
+            return math.isnan(float(v))
+        raise ValueError(f"origin parameter must be numeric, got {v!r}")
+
+    lat_unset = _is_unset(lat_raw)
+    lon_unset = _is_unset(lon_raw)
+    if lat_unset and lon_unset:
+        return (False, float("nan"), float("nan"))
+    if lat_unset != lon_unset:
+        raise ValueError("origin_lat_deg and origin_lon_deg must both be set or both unset")
+
+    lat = float(lat_raw)
+    lon = float(lon_raw)
+    if not (math.isfinite(lat) and math.isfinite(lon)):
+        raise ValueError(f"origin coordinates must be finite, got ({lat_raw!r}, {lon_raw!r})")
+    if not (-90.0 <= lat <= 90.0):
+        raise ValueError(f"origin_lat_deg out of range [-90, 90]: {lat}")
+    if not (-180.0 <= lon <= 180.0):
+        raise ValueError(f"origin_lon_deg out of range [-180, 180]: {lon}")
+    return (True, lat, lon)
+
+
 def _noop_gt() -> tuple[float, float, float, float]:
     return (0.0, 0.0, 0.0, 0.0)
 
@@ -192,8 +229,8 @@ class LocNode(Node):
         self.declare_parameter("unhealthy_m", UNHEALTHY_SIM_M)
         self.declare_parameter("unhealthy_hold_s", UNHEALTHY_HOLD_S)
         self.declare_parameter("t_abs_stale_s", T_ABS_STALE_S)
-        self.declare_parameter("origin_lat_deg", 0.0)
-        self.declare_parameter("origin_lon_deg", 0.0)
+        self.declare_parameter("origin_lat_deg", float("nan"))
+        self.declare_parameter("origin_lon_deg", float("nan"))
 
         self._backend = str(self.get_parameter("backend").value).strip().lower()
         if self._backend not in VALID_BACKENDS:
@@ -207,8 +244,11 @@ class LocNode(Node):
         self._unhealthy_m = float(self.get_parameter("unhealthy_m").value)
         self._unhealthy_hold_s = float(self.get_parameter("unhealthy_hold_s").value)
         self._t_abs_stale_s = float(self.get_parameter("t_abs_stale_s").value)
-        self._origin_lat_deg = float(self.get_parameter("origin_lat_deg").value)
-        self._origin_lon_deg = float(self.get_parameter("origin_lon_deg").value)
+        self._origin_configured, self._origin_lat_deg, self._origin_lon_deg = _parse_origin_param(
+            self.get_parameter("origin_lat_deg").value,
+            self.get_parameter("origin_lon_deg").value,
+        )
+        self._warned_missing_origin = False
         self._external_gt_fn = gt_fn
 
         self._ekf: EkfLoc | None = None
@@ -277,7 +317,8 @@ class LocNode(Node):
         self._pending_gnss_xy = None
         self._hold_sent = False
         self._last_estimate = None
-        self._healthy = True
+        self._healthy = False
+        self._warned_missing_origin = False
         self._health = HealthMonitor(
             bar_m=self._unhealthy_m,
             hold_s=self._unhealthy_hold_s,
@@ -312,6 +353,14 @@ class LocNode(Node):
                 self._accel_x = ax
 
     def _on_gnss(self, msg: object) -> None:
+        if not self._origin_configured:
+            if not self._warned_missing_origin:
+                self._warned_missing_origin = True
+                if hasattr(self, "get_logger"):
+                    self.get_logger().warning(
+                        "GNSS fix rejected: origin_lat_deg and origin_lon_deg are not configured"
+                    )
+            return
         status = getattr(msg, "status", None)
         if status is not None and int(getattr(status, "status", 0)) < 0:
             return

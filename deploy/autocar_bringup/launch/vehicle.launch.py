@@ -10,7 +10,13 @@ from launch.actions import DeclareLaunchArgument, OpaqueFunction, SetEnvironment
 from launch.substitutions import LaunchConfiguration
 from launch_ros.actions import Node
 
-from autocar_bringup.launch_contract import command_topics, validate_brain, validate_perc_source
+from autocar_bringup.launch_contract import (
+    DEFAULT_MAP,
+    command_topics,
+    load_map_origin,
+    validate_brain,
+    validate_perc_source,
+)
 from autocar_perc.source import launch_perc_source
 
 _PKG_SHARE = Path(__file__).resolve().parents[1]
@@ -23,6 +29,7 @@ def _setup(context, *args, **kwargs):
     # perc_source:=gt|trt (PR-07a). The value goes through autocar_perc.make_backend,
     # so trt stops the launch with PercSourceUnavailable until PR-07b lands.
     perc = launch_perc_source(validate_perc_source(LaunchConfiguration("perc_source").perform(context)))
+    origin = load_map_origin(LaunchConfiguration("map").perform(context))
 
     common = {"use_sim_time": str(use_sim_time).lower()}
     traj_topic, cmd_topic = command_topics(brain)
@@ -40,7 +47,14 @@ def _setup(context, *args, **kwargs):
             executable="occ_node",
             parameters=[common, {"backend": "lidar" if perc == "gt" else "nvblox"}],
         ),
-        Node(package="autocar_loc", executable="loc_node", parameters=[common]),
+        Node(
+            package="autocar_loc",
+            executable="loc_node",
+            parameters=[
+                common,
+                {"origin_lat_deg": origin.lat_deg, "origin_lon_deg": origin.lon_deg},
+            ],
+        ),
         Node(
             package="autocar_mcu_bridge",
             executable="mcu_node",
@@ -107,6 +121,7 @@ def generate_launch_description() -> LaunchDescription:
             DeclareLaunchArgument("use_sim_time", default_value="true"),
             DeclareLaunchArgument("active_brain", default_value="A"),
             DeclareLaunchArgument("perc_source", default_value="gt"),
+            DeclareLaunchArgument("map", default_value=DEFAULT_MAP),
             OpaqueFunction(function=_setup),
         ]
     )
