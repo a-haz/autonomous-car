@@ -11,6 +11,7 @@ from rclpy.duration import Duration
 from rclpy.node import Node
 
 from autocar_loc.ekf import EkfLoc
+from autocar_loc.geodesy import gnss_to_xy as _gnss_to_xy, xy_to_gnss as _xy_to_gnss  # noqa: F401
 from autocar_loc.gt_ins import GtInsStub
 from autocar_loc.pose import (
     FRAME_ID,
@@ -29,7 +30,6 @@ GNSS_TOPIC = "/sensors/gnss"
 WHEEL_ODOM_TOPIC = "/vehicle/wheel_odom"
 SUPERVISOR_HOLD_SERVICE = "/supervisor/hold"
 VALID_BACKENDS = ("ekf", "gt")
-EARTH_RADIUS_M = 6_378_137.0
 
 
 class _FallbackMsg:
@@ -168,21 +168,6 @@ def _build_odom_msg(est: PoseEstimate, frame_id: str, child_frame_id: str) -> ob
             covariance=twist_cov,
         )
     return msg
-
-
-def _gnss_to_xy(lat_deg: float, lon_deg: float, origin_lat_deg: float, origin_lon_deg: float) -> tuple[float, float]:
-    x = math.radians(lon_deg - origin_lon_deg) * EARTH_RADIUS_M * math.cos(math.radians(origin_lat_deg))
-    y = math.radians(lat_deg - origin_lat_deg) * EARTH_RADIUS_M
-    return (x, y)
-
-
-def _xy_to_gnss(x_m: float, y_m: float, origin_lat_deg: float, origin_lon_deg: float) -> tuple[float, float]:
-    lat_deg = origin_lat_deg + math.degrees(y_m / EARTH_RADIUS_M)
-    cos_lat = math.cos(math.radians(origin_lat_deg))
-    if abs(cos_lat) < 1e-12:
-        raise ValueError(f"origin_lat_deg too close to pole: {origin_lat_deg}")
-    lon_deg = origin_lon_deg + math.degrees(x_m / (EARTH_RADIUS_M * cos_lat))
-    return (lat_deg, lon_deg)
 
 
 def _parse_origin_param(lat_raw: object, lon_raw: object) -> tuple[bool, float, float]:

@@ -16,5 +16,5 @@ setup(
     maintainer_email="277709120+a-haz@users.noreply.github.com",
     description="Ackermann interface: bicycle | isaac | vesc | dbw.",
     license="MIT",
-    entry_points={"console_scripts": []},
+    entry_points={"console_scripts": ["sim_gnss_node = autocar_vehicle_interface.sim_gnss_node:main"]},
 )

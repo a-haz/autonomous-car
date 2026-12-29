@@ -157,12 +157,15 @@ def _fake_modules() -> dict[str, types.ModuleType]:
     rclpy.clock.JumpThreshold = JumpThreshold
     rclpy.duration = types.ModuleType("rclpy.duration")
     rclpy.duration.Duration = Duration
+    rclpy.executors = types.ModuleType("rclpy.executors")
+    rclpy.executors.ExternalShutdownException = type("ExternalShutdownException", (Exception,), {})
     modules = {
         "rclpy": rclpy,
         "rclpy.node": rclpy.node,
         "rclpy.exceptions": rclpy.exceptions,
         "rclpy.clock": rclpy.clock,
         "rclpy.duration": rclpy.duration,
+        "rclpy.executors": rclpy.executors,
     }
     for pkg, subs in (
         ("autocar_msgs", ("msg", "srv")),
