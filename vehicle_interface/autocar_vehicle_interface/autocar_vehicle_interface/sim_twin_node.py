@@ -1,0 +1,95 @@
+"""ROS 2 adapter around sim_twin.SimTwin. Simulation only.
+
+Subscribes to /vehicle/command (autocar_msgs/VehicleCommand, the command gate's
+output) and publishes the true pose of the bicycle twin as nav_msgs/Odometry on
+/vehicle/wheel_odom. It takes the place of the vehicle interface, so
+vehicle.launch.py does not start it.
+
+Of the command, steering_tire_angle_rad and accel_mps2 are applied. hold is not
+interpreted, because the gate already writes the braking of a hold into
+accel_mps2. speed_ref_mps, gear and blinker have no effect: the model has no
+speed loop and does not reverse.
+
+pose.pose is the true pose of base_link (rear axle) in map, not drifting
+odometry, because sim_gnss_node and loc_node's gt backend read ground truth
+from it. twist.twist is in base_link: true speed and yaw rate, without noise.
+The stamp is the time of the model state.
+"""
+from __future__ import annotations
+
+import rclpy
+from nav_msgs.msg import Odometry
+from rclpy.clock import JumpThreshold
+from rclpy.duration import Duration
+from rclpy.executors import ExternalShutdownException
+from rclpy.node import Node
+
+from autocar_ctrl.bicycle import BicycleParams, BicycleState
+from autocar_loc.loc_node import WHEEL_ODOM_TOPIC, _build_odom_msg
+from autocar_loc.pose import FRAME_ID, PoseEstimate
+from autocar_msgs.msg import VehicleCommand
+from autocar_vehicle_interface.sim_twin import RATE_HZ, SimTwin
+
+COMMAND_TOPIC = "/vehicle/command"
+CHILD_FRAME_ID = "base_link"
+
+
+def truth_odom_msg(stamp_ns: int, state: BicycleState, yaw_rate: float) -> Odometry:
+    msg = _build_odom_msg(PoseEstimate(stamp_ns, state.x, state.y, state.yaw, state.v), FRAME_ID, CHILD_FRAME_ID)
+    msg.twist.twist.angular.z = float(yaw_rate)
+    return msg
+
+
+class SimTwinNode(Node):
+    def __init__(self) -> None:
+        super().__init__("sim_twin_node")
+        self.declare_parameter("rate_hz", RATE_HZ)
+        self.declare_parameter("start_x_m", 0.0)
+        self.declare_parameter("start_y_m", 0.0)
+        self.declare_parameter("start_yaw_rad", 0.0)
+        self.declare_parameter("start_v_mps", 0.0)
+        # The model default (-3.0) clips the gate's emergency brake (-6.0).
+        self.declare_parameter("a_min_mps2", BicycleParams().a_min)
+
+        def f(name: str) -> float:
+            return float(self.get_parameter(name).value)
+
+        self._twin = SimTwin(
+            BicycleState(f("start_x_m"), f("start_y_m"), f("start_yaw_rad"), f("start_v_mps")),
+            BicycleParams(a_min=f("a_min_mps2")),
+            rate_hz=f("rate_hz"),
+        )
+        self._warned_bad_command = False
+        self._pub = self.create_publisher(Odometry, WHEEL_ODOM_TOPIC, 10)
+        self.create_subscription(VehicleCommand, COMMAND_TOPIC, self._on_command, 10)
+        self.create_timer(1.0 / f("rate_hz"), self._tick)
+        self._jump_handler = self.get_clock().create_jump_callback(
+            JumpThreshold(min_forward=None, min_backward=Duration(nanoseconds=-1), on_clock_change=False),
+            post_callback=lambda _jump: self._twin.reset(),
+        )
+
+    def _on_command(self, msg: VehicleCommand) -> None:
+        ok = self._twin.set_command(float(msg.steering_tire_angle_rad), float(msg.accel_mps2))
+        if not ok and not self._warned_bad_command:
+            self._warned_bad_command = True
+            self.get_logger().warning("non-finite vehicle command ignored, the last good one stays")
+
+    def _tick(self) -> None:
+        if self._twin.advance_to(self.get_clock().now().nanoseconds):
+            self._pub.publish(truth_odom_msg(self._twin.stamp_ns, self._twin.state, self._twin.yaw_rate))
+
+
+def main(args: list[str] | None = None) -> None:
+    rclpy.init(args=args)
+    node = SimTwinNode()
+    try:
+        rclpy.spin(node)
+    except (KeyboardInterrupt, ExternalShutdownException):
+        pass
+    finally:
+        node.destroy_node()
+        rclpy.try_shutdown()
+
+
+if __name__ == "__main__":
+    main()

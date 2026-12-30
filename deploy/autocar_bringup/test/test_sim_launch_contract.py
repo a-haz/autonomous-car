@@ -1,0 +1,134 @@
+"""g0-unit: sim.launch.py contract. No ROS graph.
+
+The launch file is executed with stand-ins for launch and launch_ros that only
+record their arguments, so the checks see the values each node would get.
+"""
+from __future__ import annotations
+
+import ast
+import re
+import runpy
+import sys
+import types
+from pathlib import Path
+
+import pytest
+from autocar_bringup.launch_contract import DEFAULT_MAP, load_map_origin
+from tests.conftest import ros  # noqa: F401
+
+ROOT = Path(__file__).resolve().parents[3]
+BRINGUP = ROOT / "deploy" / "autocar_bringup"
+LAUNCH = BRINGUP / "launch" / "sim.launch.py"
+TWIN = ("autocar_vehicle_interface", "sim_twin_node")
+GNSS = ("autocar_vehicle_interface", "sim_gnss_node")
+LOC = ("autocar_loc", "loc_node")
+PACKAGE_DIRS = {
+    "autocar_vehicle_interface": ROOT / "vehicle_interface" / "autocar_vehicle_interface",
+    "autocar_loc": ROOT / "brains" / "modular" / "autocar_loc",
+}
+NODE_CLASSES = {TWIN: "SimTwinNode", GNSS: "SimGnssNode", LOC: "LocNode"}
+CI_COLCON_SET = {"autocar_msgs", "autocar_bringup", "autocar_supervisor", "autocar_command_gate", "autocar_watchdog",
+                 "autocar_mcu_bridge", "autocar_occ"}
+
+
+class _Record:
+    def __init__(self, *args: object, **kwargs: object) -> None:
+        self.args, self.kwargs = args, kwargs
+
+
+class _LaunchConfiguration(_Record):
+    def perform(self, context: dict[str, str]) -> str:
+        return context[self.args[0]]
+
+
+@pytest.fixture
+def description(monkeypatch: pytest.MonkeyPatch) -> list[_Record]:
+    names = {
+        "launch": ("LaunchDescription",),
+        "launch.actions": ("DeclareLaunchArgument", "OpaqueFunction", "SetEnvironmentVariable"),
+        "launch_ros": (),
+        "launch_ros.actions": ("Node",),
+    }
+    for name, classes in names.items():
+        module = types.ModuleType(name)
+        for cls in classes:
+            setattr(module, cls, type(cls, (_Record,), {}))
+        monkeypatch.setitem(sys.modules, name, module)
+    substitutions = types.ModuleType("launch.substitutions")
+    substitutions.LaunchConfiguration = _LaunchConfiguration
+    monkeypatch.setitem(sys.modules, "launch.substitutions", substitutions)
+    return runpy.run_path(str(LAUNCH))["generate_launch_description"]().args[0]
+
+
+def _of(description: list[_Record], kind: str) -> list[_Record]:
+    return [a for a in description if type(a).__name__ == kind]
+
+
+def _defaults(description: list[_Record]) -> dict[str, str]:
+    return {a.args[0]: a.kwargs["default_value"] for a in _of(description, "DeclareLaunchArgument")}
+
+
+def _nodes(description: list[_Record], **overrides: str) -> dict[tuple[str, str], dict[str, object]]:
+    """Parameters of every started node, by (package, executable)."""
+    context = {**_defaults(description), **overrides}
+    out = {}
+    for action in _of(description, "OpaqueFunction"):
+        for node in action.kwargs["function"](context):
+            params: dict[str, object] = {}
+            for block in node.kwargs["parameters"]:
+                params.update(block)
+            out[(node.kwargs["package"], node.kwargs["executable"])] = params
+    return out
+
+
+def test_arguments_and_defaults(description) -> None:
+    # No node in this launch publishes /clock, so sim time by default would stop every timer.
+    assert _defaults(description) == {"use_sim_time": "false", "map": DEFAULT_MAP, "loc_backend": "ekf"}
+
+
+def test_starts_the_twin_the_gnss_producer_and_loc_only(description) -> None:
+    assert set(_nodes(description)) == {TWIN, GNSS, LOC}
+
+
+def test_gnss_and_loc_share_the_loaded_map_origin(description) -> None:
+    origin = load_map_origin(DEFAULT_MAP)
+    nodes = _nodes(description)
+    for key in (GNSS, LOC):
+        assert (nodes[key]["origin_lat_deg"], nodes[key]["origin_lon_deg"]) == (origin.lat_deg, origin.lon_deg)
+    assert nodes[GNSS]["origin_alt_m"] == origin.alt_m
+    assert not any(name.startswith("origin") for name in nodes[TWIN])
+    with pytest.raises(FileNotFoundError):
+        _nodes(description, map="no_such_map")
+
+
+def test_sim_time_and_loc_backend_reach_the_nodes(description) -> None:
+    assert [p["use_sim_time"] for p in _nodes(description).values()] == [False] * 3
+    assert [p["use_sim_time"] for p in _nodes(description, use_sim_time="True").values()] == [True] * 3
+    assert _nodes(description)[LOC]["backend"] == "ekf"
+    assert _nodes(description, loc_backend="gt")[LOC]["backend"] == "gt"
+
+
+def test_every_node_exists_and_declares_the_parameters_it_gets(description, ros) -> None:
+    for (package, executable), params in _nodes(description).items():
+        entry = f"{executable} = {package}.{executable}:main"
+        assert entry in (PACKAGE_DIRS[package] / "setup.py").read_text(encoding="utf-8")
+        node = ros.make(f"{package}.{executable}", NODE_CLASSES[(package, executable)], **params)
+        assert set(params) <= set(node.params)
+
+
+def test_simulated_topics_stay_on_this_machine(description) -> None:
+    env = {a.kwargs["name"]: a.kwargs["value"] for a in _of(description, "SetEnvironmentVariable")}
+    assert env == {"ROS_AUTOMATIC_DISCOVERY_RANGE": "LOCALHOST"}
+
+
+def test_launch_files_are_installed() -> None:
+    tree = ast.parse((BRINGUP / "setup.py").read_text(encoding="utf-8"))
+    strings = {n.value for n in ast.walk(tree) if isinstance(n, ast.Constant) and isinstance(n.value, str)}
+    assert {"launch/" + p.name for p in (BRINGUP / "launch").glob("*.launch.py")} <= strings
+
+
+def test_bringup_declares_no_package_outside_the_ci_build() -> None:
+    """colcon stops on a workspace dependency that is not selected, and CI selects only CI_COLCON_SET."""
+    text = (BRINGUP / "package.xml").read_text(encoding="utf-8")
+    declared = set(re.findall(r"<\w*depend>\s*(autocar_\w+)\s*</", text))
+    assert declared <= CI_COLCON_SET

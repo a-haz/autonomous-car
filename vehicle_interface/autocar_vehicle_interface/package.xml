@@ -8,6 +8,7 @@
   <license>MIT</license>
   <depend>rclpy</depend>
   <depend>autocar_msgs</depend>
+  <depend>autocar_ctrl</depend>
   <depend>autocar_loc</depend>
   <depend>nav_msgs</depend>
   <depend>sensor_msgs</depend>
