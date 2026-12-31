@@ -7,9 +7,11 @@ SimGnssNode and LocNode, and LocNode runs its own conversion,
 EkfLoc.step_sensors and HealthMonitor. DDS, executors, timers and message
 serialization are not reached here.
 
-sim.launch.py has no IMU source. The runs marked with an IMU get one made up
-from the twin's true motion with the noise documented in autocar_loc.ekf, the
-same way test_sim_gnss_node does. The runs without are what the launch gives.
+The runs marked with an IMU get one made up from the twin's true motion with the
+noise documented in autocar_loc.ekf, the same way test_sim_gnss_node does. The
+runs without one show what loc does when /sensors/imu is silent, as it was in
+sim.launch.py before sim_imu_node. test_sim_imu_node.py has the same runs with
+that node.
 
 Bounds, written before measuring:
 - Pose round trip through Odometry: x and y equal, yaw within 1e-12 rad.
@@ -255,7 +257,8 @@ def test_standstill_without_imu_stays_near_ground_truth(ros, seed: int) -> None:
 
 
 @pytest.mark.xfail(strict=True, raises=AssertionError,
-                   reason="sim.launch.py has no IMU source, so loc misses its bounds once the twin moves")
+                   reason="without an IMU loc misses its bounds once the twin moves; test_sim_imu_node.py has these "
+                          "runs with sim_imu_node")
 @pytest.mark.parametrize("seed", SEEDS)
 @pytest.mark.parametrize("figure8", [False, True], ids=["straight", "figure8"])
 def test_driving_without_imu_stays_near_ground_truth(ros, figure8: bool, seed: int) -> None:

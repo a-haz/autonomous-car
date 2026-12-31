@@ -14,6 +14,10 @@ pose.pose is the true pose of base_link (rear axle) in map, not drifting
 odometry, because sim_gnss_node and loc_node's gt backend read ground truth
 from it. twist.twist is in base_link: true speed and yaw rate, without noise.
 The stamp is the time of the model state.
+
+With imu_truth_topic set, every pose comes with a noise-free sensor_msgs/Imu on
+that topic: yaw rate and longitudinal acceleration of the step that led to it.
+It is the input of sim_imu_node, not a sensor. By default nothing is published.
 """
 from __future__ import annotations
 
@@ -23,11 +27,14 @@ from rclpy.clock import JumpThreshold
 from rclpy.duration import Duration
 from rclpy.executors import ExternalShutdownException
 from rclpy.node import Node
+from sensor_msgs.msg import Imu
 
 from autocar_ctrl.bicycle import BicycleParams, BicycleState
 from autocar_loc.loc_node import WHEEL_ODOM_TOPIC, _build_odom_msg
 from autocar_loc.pose import FRAME_ID, PoseEstimate
 from autocar_msgs.msg import VehicleCommand
+from autocar_vehicle_interface.imu_sim import ImuSample
+from autocar_vehicle_interface.sim_imu_node import imu_msg
 from autocar_vehicle_interface.sim_twin import RATE_HZ, SimTwin
 
 COMMAND_TOPIC = "/vehicle/command"
@@ -50,6 +57,7 @@ class SimTwinNode(Node):
         self.declare_parameter("start_v_mps", 0.0)
         # The model default (-3.0) clips the gate's emergency brake (-6.0).
         self.declare_parameter("a_min_mps2", BicycleParams().a_min)
+        self.declare_parameter("imu_truth_topic", "")
 
         def f(name: str) -> float:
             return float(self.get_parameter(name).value)
@@ -61,6 +69,8 @@ class SimTwinNode(Node):
         )
         self._warned_bad_command = False
         self._pub = self.create_publisher(Odometry, WHEEL_ODOM_TOPIC, 10)
+        imu_truth_topic = str(self.get_parameter("imu_truth_topic").value)
+        self._imu_truth_pub = self.create_publisher(Imu, imu_truth_topic, 10) if imu_truth_topic else None
         self.create_subscription(VehicleCommand, COMMAND_TOPIC, self._on_command, 10)
         self.create_timer(1.0 / f("rate_hz"), self._tick)
         self._jump_handler = self.get_clock().create_jump_callback(
@@ -75,8 +85,13 @@ class SimTwinNode(Node):
             self.get_logger().warning("non-finite vehicle command ignored, the last good one stays")
 
     def _tick(self) -> None:
-        if self._twin.advance_to(self.get_clock().now().nanoseconds):
-            self._pub.publish(truth_odom_msg(self._twin.stamp_ns, self._twin.state, self._twin.yaw_rate))
+        twin = self._twin
+        if not twin.advance_to(self.get_clock().now().nanoseconds):
+            return
+        self._pub.publish(truth_odom_msg(twin.stamp_ns, twin.state, twin.yaw_rate))
+        if self._imu_truth_pub is not None:
+            motion = ImuSample(twin.stamp_ns, twin.step_yaw_rate, twin.step_accel)
+            self._imu_truth_pub.publish(imu_msg(motion, CHILD_FRAME_ID))
 
 
 def main(args: list[str] | None = None) -> None:

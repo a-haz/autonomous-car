@@ -21,12 +21,13 @@ BRINGUP = ROOT / "deploy" / "autocar_bringup"
 LAUNCH = BRINGUP / "launch" / "sim.launch.py"
 TWIN = ("autocar_vehicle_interface", "sim_twin_node")
 GNSS = ("autocar_vehicle_interface", "sim_gnss_node")
+IMU = ("autocar_vehicle_interface", "sim_imu_node")
 LOC = ("autocar_loc", "loc_node")
 PACKAGE_DIRS = {
     "autocar_vehicle_interface": ROOT / "vehicle_interface" / "autocar_vehicle_interface",
     "autocar_loc": ROOT / "brains" / "modular" / "autocar_loc",
 }
-NODE_CLASSES = {TWIN: "SimTwinNode", GNSS: "SimGnssNode", LOC: "LocNode"}
+NODE_CLASSES = {TWIN: "SimTwinNode", GNSS: "SimGnssNode", IMU: "SimImuNode", LOC: "LocNode"}
 CI_COLCON_SET = {"autocar_msgs", "autocar_bringup", "autocar_supervisor", "autocar_command_gate", "autocar_watchdog",
                  "autocar_mcu_bridge", "autocar_occ"}
 
@@ -86,8 +87,8 @@ def test_arguments_and_defaults(description) -> None:
     assert _defaults(description) == {"use_sim_time": "false", "map": DEFAULT_MAP, "loc_backend": "ekf"}
 
 
-def test_starts_the_twin_the_gnss_producer_and_loc_only(description) -> None:
-    assert set(_nodes(description)) == {TWIN, GNSS, LOC}
+def test_starts_the_twin_the_sensor_producers_and_loc_only(description) -> None:
+    assert set(_nodes(description)) == {TWIN, GNSS, IMU, LOC}
 
 
 def test_gnss_and_loc_share_the_loaded_map_origin(description) -> None:
@@ -96,16 +97,26 @@ def test_gnss_and_loc_share_the_loaded_map_origin(description) -> None:
     for key in (GNSS, LOC):
         assert (nodes[key]["origin_lat_deg"], nodes[key]["origin_lon_deg"]) == (origin.lat_deg, origin.lon_deg)
     assert nodes[GNSS]["origin_alt_m"] == origin.alt_m
-    assert not any(name.startswith("origin") for name in nodes[TWIN])
+    assert not any(name.startswith("origin") for key in (TWIN, IMU) for name in nodes[key])
     with pytest.raises(FileNotFoundError):
         _nodes(description, map="no_such_map")
 
 
 def test_sim_time_and_loc_backend_reach_the_nodes(description) -> None:
-    assert [p["use_sim_time"] for p in _nodes(description).values()] == [False] * 3
-    assert [p["use_sim_time"] for p in _nodes(description, use_sim_time="True").values()] == [True] * 3
+    assert [p["use_sim_time"] for p in _nodes(description).values()] == [False] * 4
+    assert [p["use_sim_time"] for p in _nodes(description, use_sim_time="True").values()] == [True] * 4
     assert _nodes(description)[LOC]["backend"] == "ekf"
     assert _nodes(description, loc_backend="gt")[LOC]["backend"] == "gt"
+
+
+def test_imu_reads_the_truth_topic_of_the_twin_and_feeds_loc(description, ros) -> None:
+    params = _nodes(description)
+    twin, imu, loc = (ros.make(".".join(key), NODE_CLASSES[key], **params[key]) for key in (TWIN, IMU, LOC))
+    (truth_topic,) = imu.subs
+    assert truth_topic in twin.sent
+    assert list(imu.sent) == ["/sensors/imu"] and "/sensors/imu" in loc.subs
+    # Only the noisy samples reach loc_node.
+    assert truth_topic not in loc.subs
 
 
 def test_every_node_exists_and_declares_the_parameters_it_gets(description, ros) -> None:

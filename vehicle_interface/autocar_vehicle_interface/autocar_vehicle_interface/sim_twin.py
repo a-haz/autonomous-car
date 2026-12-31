@@ -8,6 +8,11 @@ the car down.
 
 A command is held until the next one, as in BicycleBackend. There is no command
 timeout: the command gate owns staleness.
+
+step_accel and step_yaw_rate are the true motion that a simulated IMU reads
+(imu_sim.py): what the bicycle step applied, averaged over the steps of the last
+advance_to() that moved stamp_ns. Both are 0 when that call ran no step, because
+the car did not move. yaw_rate is a different value, the one at the end of the step.
 """
 from __future__ import annotations
 
@@ -37,6 +42,8 @@ class SimTwin:
         """Start a new episode: start state, zero command, clock grid from the next stamp."""
         self._backend = BicycleBackend(replace(self._start), self._params)
         self.stamp_ns: int | None = None  # time of the current state
+        self.step_accel = 0.0  # m/s^2, after the acceleration and speed limits
+        self.step_yaw_rate = 0.0  # rad/s
 
     @property
     def state(self) -> BicycleState:
@@ -66,8 +73,13 @@ class SimTwin:
                 return False
         if self.stamp_ns is None or due < 0 or due * self._period_ns > MAX_GAP_S * 1e9:
             self.stamp_ns = now_ns
+            self.step_accel = self.step_yaw_rate = 0.0
             return True
+        dt, v0, yaw_rate_sum = self._period_ns / 1e9, self.state.v, 0.0
         for _ in range(due):
-            self._backend.step(self._period_ns / 1e9)
+            yaw_rate_sum += self.yaw_rate  # the step turns at the speed it starts with
+            self._backend.step(dt)
+        self.step_accel = (self.state.v - v0) / (due * dt)
+        self.step_yaw_rate = yaw_rate_sum / due
         self.stamp_ns += due * self._period_ns
         return True

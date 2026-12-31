@@ -1,17 +1,19 @@
 # deploy/autocar_bringup/launch/sim.launch.py
-"""Bicycle twin, simulated GNSS and loc on a bare ROS 2 host. No Isaac, no cage, no brain.
+"""Bicycle twin, simulated GNSS, simulated IMU and loc on a bare ROS 2 host. No Isaac, no cage, no brain.
 
 Do not run it next to vehicle.launch.py: both start loc_node.
 
-loc_node gets /vehicle/wheel_odom from the twin and /sensors/gnss from
-sim_gnss_node. Nothing here publishes /sensors/imu, so its ekf backend assumes
-zero acceleration and zero yaw rate. That holds at standstill. Once the twin
-moves, loc misses its error bounds, and in turns it can lose the pose and ask
-for a supervisor HOLD (test_sim_twin_node.py). loc_backend:=gt passes the twin
-pose through instead and ignores GNSS.
+loc_node gets /vehicle/wheel_odom from the twin, /sensors/gnss from
+sim_gnss_node and /sensors/imu from sim_imu_node. sim_imu_node reads the true
+motion from IMU_TRUTH_TOPIC, which the twin publishes only because this launch
+asks for it. loc_backend:=gt passes the twin pose through instead and ignores
+GNSS and IMU.
 
 Nothing here publishes /vehicle/command, so the twin stands at the map origin
-until something else does.
+until something else does. The simulated gyro has a bias that the filter cannot
+observe at standstill, so its heading drifts while the twin waits. After about
+two minutes loc can lose the pose at drive-off (test_sim_imu_node.py). Send the
+first command within a minute, or restart the launch.
 """
 
 from __future__ import annotations
@@ -23,6 +25,8 @@ from launch_ros.actions import Node
 
 from autocar_bringup.launch_contract import DEFAULT_MAP, load_map_origin
 
+IMU_TRUTH_TOPIC = "/sim/imu_truth"
+
 
 def _setup(context, *args, **kwargs):
     use_sim_time = LaunchConfiguration("use_sim_time").perform(context).lower() == "true"
@@ -32,7 +36,16 @@ def _setup(context, *args, **kwargs):
     common = {"use_sim_time": use_sim_time}
     origin_params = {"origin_lat_deg": origin.lat_deg, "origin_lon_deg": origin.lon_deg}
     return [
-        Node(package="autocar_vehicle_interface", executable="sim_twin_node", parameters=[common]),
+        Node(
+            package="autocar_vehicle_interface",
+            executable="sim_twin_node",
+            parameters=[common, {"imu_truth_topic": IMU_TRUTH_TOPIC}],
+        ),
+        Node(
+            package="autocar_vehicle_interface",
+            executable="sim_imu_node",
+            parameters=[common, {"truth_topic": IMU_TRUTH_TOPIC}],
+        ),
         Node(
             package="autocar_vehicle_interface",
             executable="sim_gnss_node",

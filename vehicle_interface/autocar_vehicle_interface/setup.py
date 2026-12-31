@@ -19,6 +19,7 @@ setup(
     entry_points={
         "console_scripts": [
             "sim_gnss_node = autocar_vehicle_interface.sim_gnss_node:main",
+            "sim_imu_node = autocar_vehicle_interface.sim_imu_node:main",
             "sim_twin_node = autocar_vehicle_interface.sim_twin_node:main",
         ]
     },
