@@ -18,6 +18,7 @@ setup(
     license="MIT",
     entry_points={
         "console_scripts": [
+            "sim_driver_node = autocar_vehicle_interface.sim_driver_node:main",
             "sim_gnss_node = autocar_vehicle_interface.sim_gnss_node:main",
             "sim_imu_node = autocar_vehicle_interface.sim_imu_node:main",
             "sim_twin_node = autocar_vehicle_interface.sim_twin_node:main",

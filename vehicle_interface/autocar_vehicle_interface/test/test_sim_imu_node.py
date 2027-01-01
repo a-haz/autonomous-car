@@ -35,9 +35,9 @@ from autocar_loc.pose import COV_UNUSED
 from autocar_vehicle_interface.sim_twin import SimTwin
 from tests.conftest import ros  # noqa: F401
 from test_sim_gnss_node import (DT, FAULT_S, GNSS_NODE, GNSS_TOPIC, HOLD_SERVICE, IMU_TOPIC, LOC_NODE, ORIGIN_PARAMS,
-                                ROOT, SEEDS, T_END, T_FAULT, V_MPS, WHEEL_ODOM_TOPIC, _check_fault, _is_float)
-from test_sim_twin_node import (_F64, _STR, _XYZ, COMMAND_TOPIC, TWIN_NODE, _check_no_fault, _command, _script, _Time,
-                                _typed)
+                                ROOT, SEEDS, T_FAULT, V_MPS, WHEEL_ODOM_TOPIC, _check_fault, _is_float)
+from test_sim_twin_node import (_F64, _STR, _XYZ, COMMAND_TOPIC, TWIN_NODE, _check_no_fault, _command, _script,
+                                _standstill_script, _Time, _typed)
 
 IMU_NODE = ("autocar_vehicle_interface.sim_imu_node", "SimImuNode")
 TRUTH_TOPIC = "/sim/imu_truth"
@@ -197,7 +197,7 @@ def test_driving_with_the_simulated_imu_stays_near_ground_truth(ros, figure8: bo
 
 @pytest.mark.parametrize("seed", SEEDS)
 def test_standstill_with_the_simulated_imu_stays_near_ground_truth(ros, seed: int) -> None:
-    r = _chain(ros, [(0.0, 0.0)] * round(T_END / DT), seed)
+    r = _chain(ros, _standstill_script(), seed)
     _check_no_fault(r, f"standstill, simulated IMU, seed={seed}")
 
 

@@ -20,6 +20,7 @@ ROOT = Path(__file__).resolve().parents[3]
 BRINGUP = ROOT / "deploy" / "autocar_bringup"
 LAUNCH = BRINGUP / "launch" / "sim.launch.py"
 TWIN = ("autocar_vehicle_interface", "sim_twin_node")
+DRIVER = ("autocar_vehicle_interface", "sim_driver_node")
 GNSS = ("autocar_vehicle_interface", "sim_gnss_node")
 IMU = ("autocar_vehicle_interface", "sim_imu_node")
 LOC = ("autocar_loc", "loc_node")
@@ -27,7 +28,13 @@ PACKAGE_DIRS = {
     "autocar_vehicle_interface": ROOT / "vehicle_interface" / "autocar_vehicle_interface",
     "autocar_loc": ROOT / "brains" / "modular" / "autocar_loc",
 }
-NODE_CLASSES = {TWIN: "SimTwinNode", GNSS: "SimGnssNode", IMU: "SimImuNode", LOC: "LocNode"}
+NODE_CLASSES = {
+    TWIN: "SimTwinNode",
+    DRIVER: "SimDriverNode",
+    GNSS: "SimGnssNode",
+    IMU: "SimImuNode",
+    LOC: "LocNode",
+}
 CI_COLCON_SET = {"autocar_msgs", "autocar_bringup", "autocar_supervisor", "autocar_command_gate", "autocar_watchdog",
                  "autocar_mcu_bridge", "autocar_occ"}
 
@@ -84,11 +91,17 @@ def _nodes(description: list[_Record], **overrides: str) -> dict[tuple[str, str]
 
 def test_arguments_and_defaults(description) -> None:
     # No node in this launch publishes /clock, so sim time by default would stop every timer.
-    assert _defaults(description) == {"use_sim_time": "false", "map": DEFAULT_MAP, "loc_backend": "ekf"}
+    # drive_profile defaults to standstill so existing standstill launches stay still.
+    assert _defaults(description) == {
+        "use_sim_time": "false",
+        "map": DEFAULT_MAP,
+        "loc_backend": "ekf",
+        "drive_profile": "standstill",
+    }
 
 
-def test_starts_the_twin_the_sensor_producers_and_loc_only(description) -> None:
-    assert set(_nodes(description)) == {TWIN, GNSS, IMU, LOC}
+def test_starts_the_twin_the_driver_the_sensor_producers_and_loc(description) -> None:
+    assert set(_nodes(description)) == {TWIN, DRIVER, GNSS, IMU, LOC}
 
 
 def test_gnss_and_loc_share_the_loaded_map_origin(description) -> None:
@@ -97,16 +110,18 @@ def test_gnss_and_loc_share_the_loaded_map_origin(description) -> None:
     for key in (GNSS, LOC):
         assert (nodes[key]["origin_lat_deg"], nodes[key]["origin_lon_deg"]) == (origin.lat_deg, origin.lon_deg)
     assert nodes[GNSS]["origin_alt_m"] == origin.alt_m
-    assert not any(name.startswith("origin") for key in (TWIN, IMU) for name in nodes[key])
+    assert not any(name.startswith("origin") for key in (TWIN, DRIVER, IMU) for name in nodes[key])
     with pytest.raises(FileNotFoundError):
         _nodes(description, map="no_such_map")
 
 
-def test_sim_time_and_loc_backend_reach_the_nodes(description) -> None:
-    assert [p["use_sim_time"] for p in _nodes(description).values()] == [False] * 4
-    assert [p["use_sim_time"] for p in _nodes(description, use_sim_time="True").values()] == [True] * 4
+def test_sim_time_loc_backend_and_drive_profile_reach_the_nodes(description) -> None:
+    assert [p["use_sim_time"] for p in _nodes(description).values()] == [False] * 5
+    assert [p["use_sim_time"] for p in _nodes(description, use_sim_time="True").values()] == [True] * 5
     assert _nodes(description)[LOC]["backend"] == "ekf"
     assert _nodes(description, loc_backend="gt")[LOC]["backend"] == "gt"
+    assert _nodes(description)[DRIVER]["profile"] == "standstill"
+    assert _nodes(description, drive_profile="figure8")[DRIVER]["profile"] == "figure8"
 
 
 def test_imu_reads_the_truth_topic_of_the_twin_and_feeds_loc(description, ros) -> None:
@@ -117,6 +132,15 @@ def test_imu_reads_the_truth_topic_of_the_twin_and_feeds_loc(description, ros) -
     assert list(imu.sent) == ["/sensors/imu"] and "/sensors/imu" in loc.subs
     # Only the noisy samples reach loc_node.
     assert truth_topic not in loc.subs
+
+
+def test_driver_publishes_the_command_the_twin_subscribes_to(description, ros) -> None:
+    params = _nodes(description)
+    twin = ros.make(".".join(TWIN), NODE_CLASSES[TWIN], **params[TWIN])
+    driver = ros.make(".".join(DRIVER), NODE_CLASSES[DRIVER], **params[DRIVER])
+    assert list(driver.sent) == ["/vehicle/command"]
+    assert "/vehicle/command" in twin.subs
+    assert "/vehicle/state" in twin.sent
 
 
 def test_every_node_exists_and_declares_the_parameters_it_gets(description, ros) -> None:

@@ -53,6 +53,16 @@ class SimTwin:
     def yaw_rate(self) -> float:
         return self._backend.yaw_rate
 
+    @property
+    def steer_rad(self) -> float:
+        """Commanded steer after the plant limit, the angle VehicleState reports."""
+        return self._backend.applied_delta
+
+    @property
+    def accel_mps2(self) -> float:
+        """Last commanded accel before the plant limits; step_accel is what was applied."""
+        return self._backend.accel
+
     def set_command(self, steer_rad: float, accel_mps2: float) -> bool:
         """Command for the steps from here on. A non-finite one is refused and the old one stays."""
         if not (math.isfinite(steer_rad) and math.isfinite(accel_mps2)):

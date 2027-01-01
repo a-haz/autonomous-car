@@ -33,7 +33,6 @@ bound is broken", and the standstill run was added, with the same bounds.
 """
 from __future__ import annotations
 
-import csv
 import math
 import sys
 
@@ -42,15 +41,16 @@ import pytest
 from autocar_ctrl.bicycle import L_TWIN, BicycleState, step, wrap
 from autocar_loc.ekf import GYRO_BIAS_TRUE, SIGMA_ACCEL, SIGMA_GYRO
 from autocar_loc.pose import COV_UNUSED
+from autocar_vehicle_interface.drive_profile import FIGURE8, STANDSTILL, STRAIGHT, commands as drive_commands
 from tests.conftest import ros  # noqa: F401
-from test_sim_gnss_node import (CENTERLINE, DT, EXCURSION_BAR_M, FAULT_S, GNSS_NODE, GNSS_TOPIC, HOLD_SERVICE,
-                                IMU_TOPIC, LOC_NODE, ORIGIN_PARAMS, RMS_BAR_M, ROOT, SEEDS, SETTLE_S, T_END, T_FAULT,
+from test_sim_gnss_node import (DT, EXCURSION_BAR_M, FAULT_S, GNSS_NODE, GNSS_TOPIC, HOLD_SERVICE,
+                                IMU_TOPIC, LOC_NODE, ORIGIN_PARAMS, RMS_BAR_M, ROOT, SEEDS, SETTLE_S, T_FAULT,
                                 V_MPS, WHEEL_ODOM_TOPIC, _check_fault, _int, _is_float, _Typed)
 
 TWIN_NODE = ("autocar_vehicle_interface.sim_twin_node", "SimTwinNode")
 COMMAND_TOPIC = "/vehicle/command"
+STATE_TOPIC = "/vehicle/state"
 YAW_TOL_RAD = 1e-12
-ACCEL_MPS2 = 1.0
 
 
 def _command(ros, steer: float, accel: float, **extra: object):
@@ -119,7 +119,7 @@ def test_pose_round_trips_through_odometry_and_loc_node(ros) -> None:
 def test_node_applies_steer_and_accel_and_ignores_the_other_fields(ros) -> None:
     node = ros.make(*TWIN_NODE, start_v_mps=3.0)
     assert list(node.subs) == [COMMAND_TOPIC]
-    assert list(node.sent) == [WHEEL_ODOM_TOPIC]
+    assert list(node.sent)[:2] == [WHEEL_ODOM_TOPIC, STATE_TOPIC]
     ref = BicycleState(v=3.0)
     ros.spin_once(node, 1.0)
     for k in range(1, 101):
@@ -129,7 +129,9 @@ def test_node_applies_steer_and_accel_and_ignores_the_other_fields(ros) -> None:
         ref = step(ref, steer, accel, DT)
         p, tw = ros.last(node, WHEEL_ODOM_TOPIC).pose.pose.position, ros.last(node, WHEEL_ODOM_TOPIC).twist.twist
         assert (p.x, p.y, tw.linear.x) == (ref.x, ref.y, ref.v)
-    assert len(node.sent[WHEEL_ODOM_TOPIC]) == 101
+        st = ros.last(node, STATE_TOPIC)
+        assert (st.v_mps, st.steering_tire_angle_rad) == (ref.v, steer)
+    assert len(node.sent[WHEEL_ODOM_TOPIC]) == len(node.sent[STATE_TOPIC]) == 101
 
 
 def test_twin_stands_still_without_a_command_and_warns_once_on_a_bad_one(ros) -> None:
@@ -173,17 +175,12 @@ def test_vehicle_launch_does_not_start_the_twin() -> None:
 
 
 def _script(figure8: bool) -> list[tuple[float, float]]:
-    """From standstill to V_MPS, then constant speed. Steer from the curvature at the planned distance."""
-    with CENTERLINE.open(encoding="utf-8") as f:
-        cl = np.array([[float(r[k]) for k in ("x", "y", "curvature")] for r in csv.DictReader(f)])
-    s = np.concatenate([[0.0], np.cumsum(np.hypot(np.diff(cl[:, 0]), np.diff(cl[:, 1])))])
-    n_ramp = round(V_MPS / ACCEL_MPS2 / DT)
-    out, dist = [], 0.0
-    for k in range(round(T_END / DT)):
-        kappa = float(np.interp(dist, s, cl[:, 2])) if figure8 else 0.0
-        out.append((math.atan(L_TWIN * kappa), ACCEL_MPS2 if k < n_ramp else 0.0))
-        dist += min(k * DT * ACCEL_MPS2, V_MPS) * DT
-    return out
+    """From standstill to V_MPS, then constant speed. Shared with drive_profile."""
+    return drive_commands(FIGURE8 if figure8 else STRAIGHT)
+
+
+def _standstill_script() -> list[tuple[float, float]]:
+    return drive_commands(STANDSTILL)
 
 
 def _chain(ros, script: list[tuple[float, float]], seed: int, imu: bool, **fault: float) -> dict:
@@ -252,7 +249,7 @@ def _check_no_fault(r: dict, label: str) -> None:
 
 @pytest.mark.parametrize("seed", SEEDS)
 def test_standstill_without_imu_stays_near_ground_truth(ros, seed: int) -> None:
-    r = _chain(ros, [(0.0, 0.0)] * round(T_END / DT), seed, imu=False)
+    r = _chain(ros, _standstill_script(), seed, imu=False)
     _check_no_fault(r, f"standstill, no IMU, seed={seed}")
 
 
