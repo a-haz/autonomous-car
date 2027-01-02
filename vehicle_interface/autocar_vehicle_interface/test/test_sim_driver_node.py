@@ -12,8 +12,11 @@ Bounds, written before measuring:
 - Chain, noise seeds 0 to 2, straight and figure-8: the unchanged
   _check_no_fault of test_sim_twin_node (RMS 0.30 m after the first 3 s,
   maximum 1.0 m over the whole run, always healthy, no HOLD).
-- First command arrives before FIRST_COMMAND_BAR_S = 1.0 s, well inside the
-  60 s standstill window the sim launch docstring warns about.
+- First command: with start_delay_s = DRIVER_START_DELAY_S = 0.40 s the twin
+  stays at the origin with v = 0 until the first command, that command arrives
+  at the delay (within DT), and by FIRST_MOVE_BAR_S = 2.0 s after it the twin
+  has moved (v > MOVE_V_MPS = 0.5) on the straight profile. The delay is well
+  inside the 60 s standstill window the sim launch docstring warns about.
 """
 from __future__ import annotations
 
@@ -34,7 +37,10 @@ DRIVER_NODE = ("autocar_vehicle_interface.sim_driver_node", "SimDriverNode")
 SOURCE = "sim_driver"
 GEAR_DRIVE = 4
 BLINKER_OFF = 0
-FIRST_COMMAND_BAR_S = 1.0  # well inside the 60 s standstill window
+# Chosen before measuring. Delay is many ticks, still far under the 60 s window.
+DRIVER_START_DELAY_S = 0.40
+FIRST_MOVE_BAR_S = 2.0
+MOVE_V_MPS = 0.5
 _BOOL = (lambda v: type(v) is bool, False)
 _VehicleCommand = _typed("VehicleCommand", {
     "header": _typed("Header", {"stamp": _Time, "frame_id": _STR}),
@@ -138,7 +144,6 @@ def _chain(ros, profile: str, seed: int) -> dict:
     loc = ros.make(*LOC_NODE, **ORIGIN_PARAMS)
     ref = BicycleState()
     rec: dict = {k: [] for k in ("t", "err", "healthy", "age", "acc", "rej", "hold")}
-    first_cmd_t = None
     script = commands(profile)
     for k, (steer, accel) in enumerate(script):
         t = k * DT
@@ -160,8 +165,6 @@ def _chain(ros, profile: str, seed: int) -> dict:
             rec[key].append(value)
         ros.spin_once(driver, t)
         cmd = ros.last(driver, COMMAND_TOPIC)
-        if first_cmd_t is None:
-            first_cmd_t = t
         assert (cmd.steering_tire_angle_rad, cmd.accel_mps2) == (steer, accel)
         ros.deliver(twin, COMMAND_TOPIC, cmd)
         ref = step(ref, steer, accel, DT)
@@ -170,7 +173,6 @@ def _chain(ros, profile: str, seed: int) -> dict:
     out["n_fixes"] = len(gnss.sent[GNSS_TOPIC])
     out["hold_calls"] = len(loc.clients[HOLD_SERVICE])
     out["end_v"] = ref.v
-    out["first_cmd_t"] = first_cmd_t
     out["state_count"] = len(twin.sent[STATE_TOPIC])
     return out
 
@@ -180,6 +182,40 @@ def _chain(ros, profile: str, seed: int) -> dict:
 def test_driver_chain_stays_near_ground_truth(ros, profile: str, seed: int) -> None:
     r = _chain(ros, profile, seed)
     assert r["end_v"] == pytest.approx(V_MPS)
-    assert r["first_cmd_t"] is not None and r["first_cmd_t"] < FIRST_COMMAND_BAR_S
     assert r["state_count"] == round(T_END / DT)
     _check_no_fault(r, f"driver {profile}, simulated IMU, seed={seed}")
+
+
+def test_twin_stays_still_until_the_delayed_first_command(ros) -> None:
+    """Real first-command check: delay the driver, require standstill, then motion."""
+    twin = ros.make(*TWIN_NODE, **TRUTH_PARAMS)
+    driver = ros.make(*DRIVER_NODE, profile=STRAIGHT, start_delay_s=DRIVER_START_DELAY_S)
+    n_before = round(DRIVER_START_DELAY_S / DT)
+    cmd = None
+    first_cmd_t = None
+    moved_t = None
+    for k in range(n_before + round(FIRST_MOVE_BAR_S / DT) + 2):
+        t = k * DT
+        ros.spin_once(twin, t)
+        odom = ros.last(twin, WHEEL_ODOM_TOPIC)
+        if first_cmd_t is None:
+            assert (odom.pose.pose.position.x, odom.pose.pose.position.y, odom.twist.twist.linear.x) == (
+                0.0, 0.0, 0.0)
+        elif moved_t is None and odom.twist.twist.linear.x > MOVE_V_MPS:
+            moved_t = t
+            break
+        ros.spin_once(driver, t)
+        published = driver.sent.get(COMMAND_TOPIC, [])
+        if not published:
+            assert t + 1e-12 < DRIVER_START_DELAY_S
+            continue
+        if first_cmd_t is None:
+            first_cmd_t = t
+            assert abs(first_cmd_t - DRIVER_START_DELAY_S) <= DT + 1e-12
+            cmd = published[-1]
+            assert (cmd.steering_tire_angle_rad, cmd.accel_mps2) == commands(STRAIGHT)[0]
+        ros.deliver(twin, COMMAND_TOPIC, published[-1])
+    assert DRIVER_START_DELAY_S < 60.0
+    assert first_cmd_t is not None and cmd is not None
+    assert moved_t is not None and moved_t <= first_cmd_t + FIRST_MOVE_BAR_S + DT
+    assert ros.last(twin, WHEEL_ODOM_TOPIC).pose.pose.position.x > 0.0

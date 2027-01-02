@@ -13,7 +13,7 @@ import types
 from pathlib import Path
 
 import pytest
-from autocar_bringup.launch_contract import DEFAULT_MAP, load_map_origin
+from autocar_bringup.launch_contract import DEFAULT_MAP, MAPS_DIR, load_map_origin
 from tests.conftest import ros  # noqa: F401
 
 ROOT = Path(__file__).resolve().parents[3]
@@ -24,9 +24,13 @@ DRIVER = ("autocar_vehicle_interface", "sim_driver_node")
 GNSS = ("autocar_vehicle_interface", "sim_gnss_node")
 IMU = ("autocar_vehicle_interface", "sim_imu_node")
 LOC = ("autocar_loc", "loc_node")
+PLAN = ("autocar_plan", "plan_node")
+CTRL = ("autocar_ctrl", "stanley_pid_node")
 PACKAGE_DIRS = {
     "autocar_vehicle_interface": ROOT / "vehicle_interface" / "autocar_vehicle_interface",
     "autocar_loc": ROOT / "brains" / "modular" / "autocar_loc",
+    "autocar_plan": ROOT / "brains" / "modular" / "autocar_plan",
+    "autocar_ctrl": ROOT / "brains" / "modular" / "autocar_ctrl",
 }
 NODE_CLASSES = {
     TWIN: "SimTwinNode",
@@ -34,9 +38,13 @@ NODE_CLASSES = {
     GNSS: "SimGnssNode",
     IMU: "SimImuNode",
     LOC: "LocNode",
+    PLAN: "PlanNode",
+    CTRL: "StanleyPidNode",
 }
 CI_COLCON_SET = {"autocar_msgs", "autocar_bringup", "autocar_supervisor", "autocar_command_gate", "autocar_watchdog",
                  "autocar_mcu_bridge", "autocar_occ"}
+OPEN_LOOP = {TWIN, DRIVER, GNSS, IMU, LOC}
+CLOSED_LOOP = {TWIN, GNSS, IMU, LOC, PLAN, CTRL}
 
 
 class _Record:
@@ -76,32 +84,57 @@ def _defaults(description: list[_Record]) -> dict[str, str]:
     return {a.args[0]: a.kwargs["default_value"] for a in _of(description, "DeclareLaunchArgument")}
 
 
+def _node_actions(description: list[_Record], **overrides: str) -> list[_Record]:
+    context = {**_defaults(description), **overrides}
+    out: list[_Record] = []
+    for action in _of(description, "OpaqueFunction"):
+        out.extend(action.kwargs["function"](context))
+    return out
+
+
 def _nodes(description: list[_Record], **overrides: str) -> dict[tuple[str, str], dict[str, object]]:
     """Parameters of every started node, by (package, executable)."""
-    context = {**_defaults(description), **overrides}
     out = {}
-    for action in _of(description, "OpaqueFunction"):
-        for node in action.kwargs["function"](context):
-            params: dict[str, object] = {}
-            for block in node.kwargs["parameters"]:
-                params.update(block)
-            out[(node.kwargs["package"], node.kwargs["executable"])] = params
+    for node in _node_actions(description, **overrides):
+        params: dict[str, object] = {}
+        for block in node.kwargs["parameters"]:
+            params.update(block)
+        out[(node.kwargs["package"], node.kwargs["executable"])] = params
     return out
 
 
 def test_arguments_and_defaults(description) -> None:
     # No node in this launch publishes /clock, so sim time by default would stop every timer.
     # drive_profile defaults to standstill so existing standstill launches stay still.
+    # closed_loop defaults to false so the scripted driver path is unchanged.
     assert _defaults(description) == {
         "use_sim_time": "false",
         "map": DEFAULT_MAP,
         "loc_backend": "ekf",
         "drive_profile": "standstill",
+        "closed_loop": "false",
     }
 
 
 def test_starts_the_twin_the_driver_the_sensor_producers_and_loc(description) -> None:
-    assert set(_nodes(description)) == {TWIN, DRIVER, GNSS, IMU, LOC}
+    assert set(_nodes(description)) == OPEN_LOOP
+
+
+def test_closed_loop_starts_plan_and_stanley_instead_of_the_driver(description) -> None:
+    nodes = _nodes(description, closed_loop="true")
+    assert set(nodes) == CLOSED_LOOP
+    assert DRIVER not in nodes
+    map_dir = MAPS_DIR / DEFAULT_MAP
+    assert nodes[PLAN]["mode"] == "centerline"
+    assert nodes[PLAN]["map_path"] == str(map_dir / "centerline.csv")
+    assert nodes[PLAN]["stop_lines_path"] == str(map_dir / "stop_lines.csv")
+    ctrl = next(n for n in _node_actions(description, closed_loop="true")
+                if (n.kwargs["package"], n.kwargs["executable"]) == CTRL)
+    assert ctrl.kwargs["name"] == "shared_ctrl"
+    assert ctrl.kwargs["remappings"] == [
+        ("~/trajectory", "/brains/a/trajectory"),
+        ("~/command", "/vehicle/command"),
+    ]
 
 
 def test_gnss_and_loc_share_the_loaded_map_origin(description) -> None:
@@ -122,6 +155,7 @@ def test_sim_time_loc_backend_and_drive_profile_reach_the_nodes(description) -> 
     assert _nodes(description, loc_backend="gt")[LOC]["backend"] == "gt"
     assert _nodes(description)[DRIVER]["profile"] == "standstill"
     assert _nodes(description, drive_profile="figure8")[DRIVER]["profile"] == "figure8"
+    assert all(p["use_sim_time"] is True for p in _nodes(description, closed_loop="true", use_sim_time="True").values())
 
 
 def test_imu_reads_the_truth_topic_of_the_twin_and_feeds_loc(description, ros) -> None:
@@ -143,12 +177,24 @@ def test_driver_publishes_the_command_the_twin_subscribes_to(description, ros) -
     assert "/vehicle/state" in twin.sent
 
 
+def test_closed_loop_controller_publishes_the_command_the_twin_subscribes_to(description, ros) -> None:
+    params = _nodes(description, closed_loop="true")
+    twin = ros.make(".".join(TWIN), NODE_CLASSES[TWIN], **params[TWIN])
+    ctrl = ros.make(".".join(CTRL), NODE_CLASSES[CTRL], **params[CTRL])
+    plan = ros.make(".".join(PLAN), NODE_CLASSES[PLAN], **params[PLAN])
+    assert "/localization/pose" in ctrl.subs and "/vehicle/state" in ctrl.subs
+    assert "~/trajectory" in ctrl.subs and list(ctrl.sent) == ["~/command"]
+    assert list(plan.sent)[:1] == ["/brains/a/trajectory"]
+    assert "/vehicle/command" in twin.subs
+
+
 def test_every_node_exists_and_declares_the_parameters_it_gets(description, ros) -> None:
-    for (package, executable), params in _nodes(description).items():
-        entry = f"{executable} = {package}.{executable}:main"
-        assert entry in (PACKAGE_DIRS[package] / "setup.py").read_text(encoding="utf-8")
-        node = ros.make(f"{package}.{executable}", NODE_CLASSES[(package, executable)], **params)
-        assert set(params) <= set(node.params)
+    for closed_loop in ("false", "true"):
+        for (package, executable), params in _nodes(description, closed_loop=closed_loop).items():
+            entry = f"{executable} = {package}.{executable}:main"
+            assert entry in (PACKAGE_DIRS[package] / "setup.py").read_text(encoding="utf-8")
+            node = ros.make(f"{package}.{executable}", NODE_CLASSES[(package, executable)], **params)
+            assert set(params) <= set(node.params)
 
 
 def test_simulated_topics_stay_on_this_machine(description) -> None:
@@ -167,3 +213,8 @@ def test_bringup_declares_no_package_outside_the_ci_build() -> None:
     text = (BRINGUP / "package.xml").read_text(encoding="utf-8")
     declared = set(re.findall(r"<\w*depend>\s*(autocar_\w+)\s*</", text))
     assert declared <= CI_COLCON_SET
+
+
+def test_vehicle_launch_is_unchanged_by_closed_loop() -> None:
+    text = (BRINGUP / "launch" / "vehicle.launch.py").read_text(encoding="utf-8")
+    assert "closed_loop" not in text and "sim_driver" not in text and "drive_profile" not in text

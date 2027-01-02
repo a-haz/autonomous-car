@@ -10,11 +10,18 @@ before this node existed). Commands go out at rate_hz (default 50 Hz, the twin
 rate). After the finite profile ends the last sample is held, so a cruise stays
 at speed and standstill stays stopped.
 
+start_delay_s (default 0) keeps this node silent until that many seconds have
+passed on the node clock after construction or a backward jump reset. The twin
+therefore stays still until the first published command. The delay is simulation
+only; the default of 0 keeps the previous immediate-start behavior.
+
 Of VehicleCommand, steering_tire_angle_rad and accel_mps2 carry the profile.
 source is "sim_driver", hold is false, gear is DRIVE, blinker is off, and seq
 counts from zero. speed_ref_mps is the cruise speed of the profile.
 """
 from __future__ import annotations
+
+import math
 
 import rclpy
 from rclpy.clock import JumpThreshold
@@ -69,6 +76,7 @@ class SimDriverNode(Node):
         self.declare_parameter("duration_s", 30.0)
         self.declare_parameter("v_mps", V_MPS)
         self.declare_parameter("accel_mps2", 1.0)
+        self.declare_parameter("start_delay_s", 0.0)
 
         profile = str(self.get_parameter("profile").value)
         if profile not in PROFILES:
@@ -78,6 +86,9 @@ class SimDriverNode(Node):
             return float(self.get_parameter(name).value)
 
         rate_hz = f("rate_hz")
+        self._start_delay_s = f("start_delay_s")
+        if not (math.isfinite(self._start_delay_s) and self._start_delay_s >= 0.0):
+            raise ValueError(f"start_delay_s must be finite and >= 0, got {self._start_delay_s}")
         self._cmds = commands(
             profile,
             duration_s=f("duration_s"),
@@ -88,6 +99,7 @@ class SimDriverNode(Node):
         )
         self._speed_ref = f("v_mps") if profile != STANDSTILL else 0.0
         self._i = 0
+        self._epoch_ns: int | None = None
         self._pub = self.create_publisher(VehicleCommand, COMMAND_TOPIC, 10)
         self.create_timer(1.0 / rate_hz, self._tick)
         self._jump_handler = self.get_clock().create_jump_callback(
@@ -97,8 +109,14 @@ class SimDriverNode(Node):
 
     def _reset(self) -> None:
         self._i = 0
+        self._epoch_ns = None
 
     def _tick(self) -> None:
+        now_ns = self.get_clock().now().nanoseconds
+        if self._epoch_ns is None:
+            self._epoch_ns = now_ns
+        if (now_ns - self._epoch_ns) * 1e-9 + 1e-12 < self._start_delay_s:
+            return
         if not self._cmds:
             steer, accel = 0.0, 0.0
         else:
@@ -106,7 +124,7 @@ class SimDriverNode(Node):
             steer, accel = self._cmds[idx]
         self._pub.publish(
             command_msg(
-                self.get_clock().now().nanoseconds,
+                now_ns,
                 steer,
                 accel,
                 seq=self._i,
